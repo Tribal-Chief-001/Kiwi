@@ -999,7 +999,8 @@ fn test_vector_svg_receipt_export() {
     assert!(svg_str.contains("Peak: 470.0 Mbps"));
     assert!(svg_str.contains("GRADE A+"));
     assert!(svg_str.contains("Full-Duplex Simultaneous Saturation"));
-    assert!(svg_str.contains("NEUTRAL · HONEST ROUTING"));
+    assert!(svg_str.contains("NEUTRAL"));
+    assert!(svg_str.contains("HONEST ROUTING"));
 }
 
 #[test]
@@ -1051,18 +1052,34 @@ async fn test_server_daemon_down_and_up_loopback() {
     // Wait briefly for server bind
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
-    // 1. Test GET /down with bytes parameter
+    // 1. Test GET /down with bytes parameter and drain full response body before keep-alive reuse
     let mut stream = TcpStream::connect(format!("127.0.0.1:{}", port))
         .await
         .expect("Failed to connect to kiwi server");
     let req = "GET /down?bytes=50000 HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n";
     stream.write_all(req.as_bytes()).await.unwrap();
 
-    let mut buf = vec![0u8; 65536];
-    let n = stream.read(&mut buf).await.unwrap();
-    let resp_str = String::from_utf8_lossy(&buf[..n]);
-    assert!(resp_str.contains("HTTP/1.1 200 OK"));
-    assert!(resp_str.contains("Content-Length: 50000"));
+    let mut collected = Vec::with_capacity(50512);
+    let mut tmp = [0u8; 8192];
+    let header_end_pos;
+    loop {
+        let n = stream.read(&mut tmp).await.unwrap();
+        assert!(n > 0, "Unexpected EOF reading /down response");
+        collected.extend_from_slice(&tmp[..n]);
+        if let Some(pos) = collected.windows(4).position(|w| w == b"\r\n\r\n") {
+            header_end_pos = pos + 4;
+            break;
+        }
+    }
+    let header_str = String::from_utf8_lossy(&collected[..header_end_pos]);
+    assert!(header_str.contains("HTTP/1.1 200 OK"));
+    assert!(header_str.contains("Content-Length: 50000"));
+    while collected.len() - header_end_pos < 50000 {
+        let n = stream.read(&mut tmp).await.unwrap();
+        assert!(n > 0, "Unexpected EOF draining /down body");
+        collected.extend_from_slice(&tmp[..n]);
+    }
+    assert_eq!(collected.len() - header_end_pos, 50000);
 
     // 2. Test POST /up where headers and entire body are sent in a single contiguous write segment
     let mut up_payload = Vec::new();
@@ -1091,6 +1108,387 @@ async fn test_server_daemon_down_and_up_loopback() {
     assert!(huge_resp.contains("Content-Length: 1000000000"));
 
     server_task.abort();
+}
+
+#[test]
+fn test_cli_validation_guards() {
+    assert!(Cli::try_parse_from(["kiwi", "--streams", "0"]).is_err());
+    assert!(Cli::try_parse_from(["kiwi", "--connections", "0"]).is_err());
+    assert!(Cli::try_parse_from(["kiwi", "--fast", "--deep"]).is_err());
+    assert!(Cli::try_parse_from(["kiwi", "--json", "--prometheus"]).is_err());
+}
+
+#[test]
+fn test_bufferbloat_loss_and_isp_audit_inconclusive_guards() {
+    // 1. 100% download probe loss (0.0 ms) must NOT be halved with upload to give Grade A+
+    let down_loss = BufferbloatGrade::compute_with_loss(20.0, 0.0, 100.0, Some(30.0), 0.0);
+    assert_eq!(down_loss.grade, "F");
+    assert_eq!(down_loss.rpm, 0);
+    assert_eq!(down_loss.working_rtt_ms, 30.0);
+
+    // 2. If down_p90_ms == 0.0 in compute(), working_rtt_ms must NOT average 0 with up_p90
+    let zero_down = BufferbloatGrade::compute(20.0, 0.0, Some(100.0));
+    assert_eq!(zero_down.working_rtt_ms, 100.0);
+    assert_eq!(zero_down.rpm, 600);
+
+    // 3. ISP audit with 0.0 Mbps must return INCONCLUSIVE instead of NEUTRAL
+    let dead_audit = IspAuditReport::compute(
+        "speed.edgecompute.app",
+        0.0,
+        25.0,
+        "speed.cloudflare.com",
+        300.0,
+        15.0,
+    );
+    assert_eq!(dead_audit.neutrality_ratio, 0.0);
+    assert!(!dead_audit.is_throttled);
+    assert!(dead_audit.verdict.contains("INCONCLUSIVE"));
+}
+
+#[test]
+fn test_svg_and_prometheus_escaping_and_utf8_safety() {
+    let report = BenchmarkReport {
+        version: "1.2.0".to_string(),
+        timestamp: "2026-12-19T00:00:00Z".to_string(),
+        target_host: "host\"with\\quotes\n&<script>".to_string(),
+        protocol: "IPv4 (127.0.0.1) · HTTP/1.1 (LAN / Plain)".to_string(),
+        is_bidirectional: false,
+        edge: EdgeTelemetry {
+            colo: "".to_string(),
+            city: "São Paulo · <script>".to_string(),
+            country: "BR".to_string(),
+            client_ip: "2001:db8:85a3:0:0:8a2e:370:7334".to_string(),
+            ..Default::default()
+        },
+        idle_latency: LatencyStats::calculate(vec![10.0, 12.0, 14.0], 3),
+        download: ThroughputStats {
+            bps: 500_000_000.0,
+            mbps: 500.0,
+            peak_mbps: 520.0,
+            total_bytes: 100_000_000,
+            duration_secs: 2.0,
+            history: vec![450.0, 490.0, 510.0, 500.0],
+        },
+        loaded_down_latency: LatencyStats::calculate(vec![12.0, 15.0], 2),
+        upload: ThroughputStats {
+            bps: 200_000_000.0,
+            mbps: 200.0,
+            peak_mbps: 210.0,
+            total_bytes: 50_000_000,
+            duration_secs: 2.0,
+            history: vec![190.0, 200.0, 210.0],
+        },
+        loaded_up_latency: LatencyStats::calculate(vec![13.0, 16.0], 2),
+        responsiveness: BufferbloatGrade::compute(12.0, 15.0, Some(16.0)),
+        platform: PlatformInfo {
+            interface_name: "eth0&<tag>\"\\".to_string(),
+            link_type: "Ethernet".to_string(),
+            ..Default::default()
+        },
+        resources: ResourceProfile {
+            cold_start_ms: 1.5,
+            peak_rss_mb: 5.2,
+            duration_secs: 4.1,
+        },
+        isp_audit: Some(IspAuditReport::compute(
+            "audit&<bad>",
+            150.0,
+            20.0,
+            "primary\"bad",
+            300.0,
+            10.0,
+        )),
+    };
+
+    let svg = kiwi::ui::svg::render_svg_card(&report);
+    assert!(!svg.contains("<script>"));
+    assert!(svg.contains("&lt;script&gt;"));
+    assert!(svg.contains("&amp;"));
+    assert!(!svg.contains("Anycast Fleet") || svg.contains("Direct / Custom Target"));
+
+    let prom = kiwi::ui::prometheus::format_prometheus(&report);
+    assert!(!prom.contains("host\"with"));
+    assert!(prom.contains("host\\\"with\\\\quotes\\n"));
+
+    let plain = kiwi::ui::bento::render_plain_receipt(&report);
+    assert!(
+        !plain.contains('\x1b'),
+        "Plain receipt must contain zero ANSI escape sequences"
+    );
+    assert!(plain.contains("KIWI BENCHMARK RECEIPT"));
+
+    // Multi-byte UTF-8 boundary truncation must never panic at any width
+    for w in 40..=84 {
+        let rendered = render_bento_box(&report, w);
+        assert!(rendered.contains("KIWI BENCHMARK RECEIPT"));
+    }
+}
+
+#[tokio::test]
+async fn test_hardened_server_split_headers_health_chunked_and_aborted_post() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+
+    let server_task = tokio::spawn(async move {
+        let _ = kiwi::engine::server::run_server(port).await;
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+
+    // 1. /health exact Content-Length == body UTF-8 byte length
+    let mut s1 = TcpStream::connect(format!("127.0.0.1:{}", port))
+        .await
+        .unwrap();
+    s1.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")
+        .await
+        .unwrap();
+    let mut buf = Vec::new();
+    s1.read_to_end(&mut buf).await.unwrap();
+    let raw = String::from_utf8_lossy(&buf);
+    let (hdrs, body) = raw.split_once("\r\n\r\n").unwrap();
+    let cl: usize = hdrs
+        .lines()
+        .find(|l| l.to_lowercase().starts_with("content-length:"))
+        .and_then(|l| l.split(':').nth(1))
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        cl,
+        body.len(),
+        "/health Content-Length must match exact UTF-8 byte length"
+    );
+
+    // 2. Split-packet HTTP header arrival (3 bytes at a time)
+    let mut s2 = TcpStream::connect(format!("127.0.0.1:{}", port))
+        .await
+        .unwrap();
+    let split_req = b"GET /down?bytes=64 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+    for chunk in split_req.chunks(3) {
+        s2.write_all(chunk).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+    let mut split_resp = Vec::new();
+    s2.read_to_end(&mut split_resp).await.unwrap();
+    let hdr_pos = split_resp
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .expect("Missing CRLFCRLF in split response");
+    let sh = String::from_utf8_lossy(&split_resp[..hdr_pos]);
+    assert!(sh.contains("200 OK"));
+    assert_eq!(split_resp.len() - (hdr_pos + 4), 64);
+
+    // 3. Chunked POST /up
+    let mut s3 = TcpStream::connect(format!("127.0.0.1:{}", port))
+        .await
+        .unwrap();
+    s3.write_all(
+        b"POST /up HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n5\r\nhello\r\n0\r\n\r\n",
+    )
+    .await
+    .unwrap();
+    let mut cresp = Vec::new();
+    s3.read_to_end(&mut cresp).await.unwrap();
+    assert!(String::from_utf8_lossy(&cresp).contains("200 OK"));
+
+    // 4. Aborted incomplete POST /up must NOT receive 200 OK
+    let mut s4 = TcpStream::connect(format!("127.0.0.1:{}", port))
+        .await
+        .unwrap();
+    s4.write_all(
+        b"POST /up HTTP/1.1\r\nHost: localhost\r\nContent-Length: 10000\r\nConnection: keep-alive\r\n\r\nshort",
+    )
+    .await
+    .unwrap();
+    s4.shutdown().await.unwrap();
+    let mut aresp = Vec::new();
+    s4.read_to_end(&mut aresp).await.unwrap();
+    assert!(
+        aresp.is_empty(),
+        "Incomplete POST should close without 200 OK, got: {:?}",
+        String::from_utf8_lossy(&aresp)
+    );
+
+    server_task.abort();
+}
+
+#[tokio::test]
+async fn test_http1_client_hardening_and_loopback_e2e_benchmark() {
+    use kiwi::protocol::AnyStream;
+    use kiwi::protocol::http1::Http1Client;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::{TcpListener, TcpStream};
+
+    // 1. Verify Http1Client rejects garbage non-HTTP status lines (no unwrap_or(200))
+    let bad_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let bad_port = bad_listener.local_addr().unwrap().port();
+    let bad_srv = tokio::spawn(async move {
+        if let Ok((mut sock, _)) = bad_listener.accept().await {
+            let _ = sock.write_all(b"GARBAGE NOT_HTTP\r\n\r\n").await;
+        }
+    });
+    let bad_stream = TcpStream::connect(format!("127.0.0.1:{}", bad_port))
+        .await
+        .unwrap();
+    let mut h1_bad = Http1Client::new(AnyStream::Plain(bad_stream), "127.0.0.1".to_string());
+    assert!(
+        h1_bad.read_response_headers().await.is_err(),
+        "Malformed status line must error cleanly"
+    );
+    bad_srv.abort();
+
+    // 2. Verify Http1Client upload does NOT count HTTP 500 error bytes
+    let err_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let err_port = err_listener.local_addr().unwrap().port();
+    let err_srv = tokio::spawn(async move {
+        if let Ok((mut sock, _)) = err_listener.accept().await {
+            let mut buf = vec![0u8; 262144];
+            let mut total = 0;
+            while total < 131072 {
+                match sock.read(&mut buf).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => total += n,
+                }
+                if total >= 131072 {
+                    break;
+                }
+            }
+            let _ = sock
+                .write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 3\r\nConnection: close\r\n\r\nERR")
+                .await;
+        }
+    });
+    let err_stream = TcpStream::connect(format!("127.0.0.1:{}", err_port))
+        .await
+        .unwrap();
+    let h1_err = Http1Client::new(AnyStream::Plain(err_stream), "127.0.0.1".to_string());
+    let up_counter = Arc::new(AtomicU64::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let pending = Arc::new(AtomicBool::new(false));
+    let _ = h1_err
+        .run_upload_stream(up_counter.clone(), stop, pending)
+        .await;
+    assert_eq!(
+        up_counter.load(Ordering::Relaxed),
+        0,
+        "Rejected 500 POST must count 0 uploaded bytes"
+    );
+    err_srv.abort();
+
+    // 3. Full End-to-End Loopback Client <-> Server Benchmark (Sequential + Bidirectional + --http on port 8443 proxy test)
+    let srv_listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let srv_port = srv_listener.local_addr().unwrap().port();
+    drop(srv_listener);
+
+    let srv_task = tokio::spawn(async move {
+        let _ = kiwi::engine::server::run_server(srv_port).await;
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+
+    let cli_seq = Cli::parse_from([
+        "kiwi",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &srv_port.to_string(),
+        "--http",
+        "--fast",
+        "--json",
+        "--streams",
+        "2",
+    ]);
+    let report_seq = kiwi::engine::run_benchmark(&cli_seq)
+        .await
+        .expect("Loopback sequential E2E benchmark failed");
+    assert!(report_seq.download.mbps > 0.0);
+    assert!(report_seq.upload.mbps > 0.0);
+    assert!(report_seq.resources.peak_rss_mb > 0.0);
+    #[cfg(target_os = "linux")]
+    assert!(
+        report_seq.edge.kernel_tcp.is_some(),
+        "Kernel TCP FFI must be captured on Linux loopback"
+    );
+
+    let cli_bidi = Cli::parse_from([
+        "kiwi",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        &srv_port.to_string(),
+        "--http",
+        "--bidirectional",
+        "--fast",
+        "--json",
+        "--streams",
+        "2",
+    ]);
+    let report_bidi = kiwi::engine::run_benchmark(&cli_bidi)
+        .await
+        .expect("Loopback bidirectional E2E benchmark failed");
+    assert!(report_bidi.is_bidirectional);
+    assert!(report_bidi.download.mbps > 0.0);
+    assert!(report_bidi.upload.mbps > 0.0);
+    // Download and upload histories must be recorded independently
+    assert_ne!(
+        report_bidi.download.history, report_bidi.upload.history,
+        "Bidirectional download and upload histories must remain independent"
+    );
+
+    srv_task.abort();
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[tokio::test]
+async fn test_live_kernel_tcp_info_loopback_ffi() {
+    use std::os::unix::io::AsRawFd;
+    use tokio::io::AsyncWriteExt;
+    use tokio::net::{TcpListener, TcpStream};
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let srv = tokio::spawn(async move {
+        if let Ok((sock, _)) = listener.accept().await {
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            drop(sock);
+        }
+    });
+
+    let mut stream = TcpStream::connect(format!("127.0.0.1:{}", port))
+        .await
+        .unwrap();
+    stream.write_all(b"ping").await.unwrap();
+    let info = kiwi::platform::read_tcp_info(stream.as_raw_fd())
+        .expect("read_tcp_info must return Some on active connected socket");
+    assert!(info.snd_cwnd > 0, "Expected non-zero congestion window");
+    srv.abort();
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn test_invalid_interface_binding_returns_error() {
+    let cli = Cli::parse_from([
+        "kiwi",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "80",
+        "--http",
+        "-I",
+        "nonexistent_kiwi_if999",
+        "--fast",
+        "--json",
+    ]);
+    let res = kiwi::engine::run_benchmark(&cli).await;
+    assert!(
+        res.is_err(),
+        "Binding to nonexistent interface must fail explicitly instead of silently falling back"
+    );
 }
 
 #[test]

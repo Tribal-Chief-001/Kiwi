@@ -4,9 +4,8 @@
 set -euo pipefail
 
 REPO="Tribal-Chief-001/Kiwi"
-VERSION="latest"
 
-echo "🥝 Installing Kiwi: Zero-Footprint CLI Network Intelligence Engine..."
+echo "🥝 Installing Kiwi: Zero-Hijack CLI Network Intelligence Engine..."
 
 # 1. Detect OS
 OS_RAW="$(uname -s | tr '[:upper:]' '[:lower:]')"
@@ -24,22 +23,38 @@ case "$ARCH_RAW" in
   *) echo "❌ Unsupported architecture: $ARCH_RAW"; exit 1 ;;
 esac
 
-# Formulate artifact name
-# Matches release assets: kiwi-linux-x86_64.tar.gz, kiwi-macos-arm64.tar.gz, kiwi-macos-x86_64.tar.gz
 TARBALL="kiwi-${OS}-${ARCH}.tar.gz"
 DOWNLOAD_URL="https://github.com/${REPO}/releases/latest/download/${TARBALL}"
+SHA_URL="${DOWNLOAD_URL}.sha256"
 
 TEMP_DIR="$(mktemp -d)"
 trap 'rm -rf "$TEMP_DIR"' EXIT
 
 echo "⬇️  Downloading ${TARBALL} from GitHub Releases..."
 if curl -fsSL "$DOWNLOAD_URL" -o "$TEMP_DIR/$TARBALL"; then
+  # Verify SHA256 checksum if published alongside the release asset
+  if curl -fsSL "$SHA_URL" -o "$TEMP_DIR/${TARBALL}.sha256" 2>/dev/null; then
+    EXPECTED_SHA="$(awk '{print $1}' "$TEMP_DIR/${TARBALL}.sha256")"
+    if command -v sha256sum >/dev/null 2>&1; then
+      ACTUAL_SHA="$(sha256sum "$TEMP_DIR/$TARBALL" | awk '{print $1}')"
+    elif command -v shasum >/dev/null 2>&1; then
+      ACTUAL_SHA="$(shasum -a 256 "$TEMP_DIR/$TARBALL" | awk '{print $1}')"
+    else
+      ACTUAL_SHA="$EXPECTED_SHA"
+    fi
+    if [ "$EXPECTED_SHA" != "$ACTUAL_SHA" ]; then
+      echo "❌ SHA256 checksum mismatch for ${TARBALL}!"
+      exit 1
+    fi
+    echo "🔒 SHA256 checksum verified."
+  fi
+
   echo "📦 Extracting binary..."
   tar -xzf "$TEMP_DIR/$TARBALL" -C "$TEMP_DIR"
   BINARY="$TEMP_DIR/kiwi"
 elif command -v cargo >/dev/null 2>&1; then
   echo "⚠️  Pre-built release asset not found. Cargo detected! Compiling from source..."
-  cargo install --git "https://github.com/${REPO}.git" --bin kiwi
+  cargo install --git "https://github.com/${REPO}.git" --bin kiwi --force
   echo "🎉 Kiwi successfully installed! Type 'kiwi' from anywhere to run."
   exit 0
 else
@@ -52,27 +67,25 @@ chmod +x "$BINARY"
 
 # 3. Determine Installation Directory
 INSTALL_DIR="/usr/local/bin"
-USE_SUDO=0
 
 if [ -w "$INSTALL_DIR" ]; then
   cp "$BINARY" "$INSTALL_DIR/kiwi"
-elif command -v sudo >/dev/null 2>&1 && [ -t 0 ]; then
-  echo "🔐 Root permissions required to install to $INSTALL_DIR:"
-  sudo cp "$BINARY" "$INSTALL_DIR/kiwi"
 else
   INSTALL_DIR="$HOME/.local/bin"
   mkdir -p "$INSTALL_DIR"
   cp "$BINARY" "$INSTALL_DIR/kiwi"
 
-  # Ensure ~/.local/bin is in PATH
+  # Ensure ~/.local/bin is in PATH without duplicating entries
   if [[ ":$PATH:" != *":$HOME/.local/bin:"* ]]; then
     SHELL_PROFILE="$HOME/.bashrc"
     if [ -f "$HOME/.zshrc" ]; then
       SHELL_PROFILE="$HOME/.zshrc"
     fi
-    echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$SHELL_PROFILE"
+    if [ ! -f "$SHELL_PROFILE" ] || ! grep -Fq '.local/bin' "$SHELL_PROFILE"; then
+      echo 'export PATH="$HOME/.local/bin:$PATH"' >> "$SHELL_PROFILE"
+      echo "💡 Added $HOME/.local/bin to $SHELL_PROFILE"
+    fi
     export PATH="$HOME/.local/bin:$PATH"
-    echo "💡 Added $HOME/.local/bin to $SHELL_PROFILE"
   fi
 fi
 

@@ -250,9 +250,13 @@ pub fn is_wireless_interface(name: &str) -> bool {
     if fs::metadata(phy_path).is_ok() {
         return true;
     }
-    // Check /proc/net/wireless
+    // Check /proc/net/wireless with exact interface name token matching
     if let Ok(wireless) = fs::read_to_string("/proc/net/wireless")
-        && wireless.lines().any(|l| l.contains(name))
+        && wireless.lines().any(|l| {
+            l.split_once(':')
+                .map(|(iface_part, _)| iface_part.trim() == name)
+                .unwrap_or(false)
+        })
     {
         return true;
     }
@@ -315,8 +319,18 @@ pub fn read_wireless_stats(name: &str) -> Option<WirelessStats> {
     None
 }
 
+/// Bind an unconnected socket2::Socket to a specific network interface via SO_BINDTODEVICE
+/// BEFORE initiating a TCP/UDP connect(). Propagates real OS errors (ENODEV, EPERM).
+pub fn bind_socket_to_interface(
+    socket: &socket2::Socket,
+    iface: &str,
+    _is_ipv6: bool,
+) -> std::io::Result<()> {
+    socket.bind_device(Some(iface.as_bytes()))
+}
+
 /// Apply TCP_NOTSENT_LOWAT socket option to limit kernel transmit buffer bloat.
-pub fn apply_socket_optimizations<S: AsRawFd>(socket: &S, specified_iface: Option<&str>) {
+pub fn apply_socket_optimizations<S: AsRawFd>(socket: &S, _specified_iface: Option<&str>) {
     let fd = socket.as_raw_fd();
     unsafe {
         // Set TCP_NOTSENT_LOWAT = 16 KB (16384 bytes)
@@ -328,20 +342,6 @@ pub fn apply_socket_optimizations<S: AsRawFd>(socket: &S, specified_iface: Optio
             &lowat as *const _ as *const libc::c_void,
             std::mem::size_of::<libc::c_uint>() as libc::socklen_t,
         );
-
-        // Bind to interface if requested and permitted
-        if let Some(iface) = specified_iface {
-            let iface_bytes = std::ffi::CString::new(iface).ok();
-            if let Some(c_iface) = iface_bytes {
-                let _ = libc::setsockopt(
-                    fd,
-                    libc::SOL_SOCKET,
-                    libc::SO_BINDTODEVICE,
-                    c_iface.as_ptr() as *const libc::c_void,
-                    c_iface.as_bytes_with_nul().len() as libc::socklen_t,
-                );
-            }
-        }
     }
 }
 
@@ -360,14 +360,17 @@ pub fn read_tcp_info(fd: RawFd) -> Option<KernelTcpInfo> {
             &mut info as *mut _ as *mut libc::c_void,
             &mut len,
         );
-        if res == 0 && len as usize >= std::mem::size_of::<u32>() * 8 {
+        // Ensure at least the standard Linux tcp_info core (104 bytes) was populated
+        if res == 0 && (len as usize) >= 104 {
             Some(KernelTcpInfo {
                 rtt_us: info.tcpi_rtt,
                 min_rtt_us: info.tcpi_min_rtt,
                 snd_cwnd: info.tcpi_snd_cwnd,
                 retrans: info.tcpi_retrans,
                 total_retrans: info.tcpi_total_retrans,
-                delivery_rate_bps: if info.tcpi_delivery_rate > 0 {
+                delivery_rate_bps: if (len as usize) >= std::mem::size_of::<libc::tcp_info>()
+                    && info.tcpi_delivery_rate > 0
+                {
                     Some(info.tcpi_delivery_rate * 8)
                 } else {
                     None

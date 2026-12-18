@@ -1,13 +1,37 @@
 use crate::metrics::EdgeTelemetry;
 use crate::protocol::dns::DnsCandidates;
 use crate::protocol::telemetry::parse_edge_telemetry;
-use crate::protocol::{PROBE_TIMEOUT, ProbePendingGuard};
+use crate::protocol::{PROBE_TIMEOUT, ProbePendingGuard, USER_AGENT};
 use bytes::{Buf, Bytes};
 use http::{Method, Request};
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
+
+static SHARED_QUIC_CONFIG: LazyLock<Result<quinn::ClientConfig, String>> = LazyLock::new(|| {
+    let mut root_store = rustls::RootCertStore::empty();
+    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+
+    let mut tls_config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .expect("ring TLS protocol versions")
+    .with_root_certificates(root_store)
+    .with_no_client_auth();
+    tls_config.alpn_protocols = vec![b"h3".to_vec()];
+
+    let quic_crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls_config)
+        .map_err(|e| format!("{:?}", e))?;
+    let mut client_config = quinn::ClientConfig::new(Arc::new(quic_crypto));
+
+    let mut transport = quinn::TransportConfig::default();
+    transport.max_idle_timeout(Some(Duration::from_secs(10).try_into().unwrap()));
+    transport.initial_rtt(Duration::from_millis(50));
+    client_config.transport_config(Arc::new(transport));
+    Ok(client_config)
+});
 
 /// Represents an established HTTP/3 client multiplexer over Quinn QUIC transport.
 #[derive(Clone)]
@@ -18,44 +42,105 @@ pub struct H3Client {
 }
 
 impl H3Client {
-    /// Connects to host via HTTP/3 QUIC over UDP port 443 with 4.0s timeout guard.
+    /// Connects to host via HTTP/3 QUIC over UDP with IPv6->IPv4 candidate fallback.
     pub async fn connect(host: &str, candidates: &DnsCandidates) -> Result<Self, std::io::Error> {
-        let peer_addr = candidates
-            .ipv6
-            .first()
-            .copied()
-            .or_else(|| candidates.ipv4.first().copied())
-            .ok_or_else(|| {
-                std::io::Error::new(
-                    std::io::ErrorKind::NotFound,
-                    "No IP address candidates found for QUIC connection",
-                )
-            })?;
+        Self::connect_with_iface(host, candidates, None).await
+    }
 
+    /// Connects to host via HTTP/3 QUIC with optional interface binding and Happy Eyeballs IPv6->IPv4 fallback.
+    pub async fn connect_with_iface(
+        host: &str,
+        candidates: &DnsCandidates,
+        specified_iface: Option<&str>,
+    ) -> Result<Self, std::io::Error> {
+        let client_config = match &*SHARED_QUIC_CONFIG {
+            Ok(cfg) => cfg.clone(),
+            Err(e) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("QUIC TLS config error: {}", e),
+                ));
+            }
+        };
+
+        let mut ordered_addrs: Vec<SocketAddr> = Vec::new();
+        ordered_addrs.extend(candidates.ipv6.iter().copied());
+        ordered_addrs.extend(candidates.ipv4.iter().copied());
+
+        if ordered_addrs.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::NotFound,
+                "No IP address candidates found for QUIC connection",
+            ));
+        }
+
+        let has_both = !candidates.ipv6.is_empty() && !candidates.ipv4.is_empty();
+        let mut last_err: Option<std::io::Error> = None;
+
+        for peer_addr in ordered_addrs {
+            // If both v6 and v4 exist, give IPv6 2.0s before failing over to IPv4 QUIC
+            let attempt_timeout = if has_both && peer_addr.is_ipv6() {
+                Duration::from_secs(2)
+            } else {
+                Duration::from_secs(4)
+            };
+
+            match Self::connect_single_addr(
+                host,
+                peer_addr,
+                client_config.clone(),
+                specified_iface,
+                attempt_timeout,
+            )
+            .await
+            {
+                Ok(client) => return Ok(client),
+                Err(e) => last_err = Some(e),
+            }
+        }
+
+        Err(last_err.unwrap_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::ConnectionRefused,
+                "All HTTP/3 QUIC address candidates failed",
+            )
+        }))
+    }
+
+    async fn connect_single_addr(
+        host: &str,
+        peer_addr: SocketAddr,
+        client_config: quinn::ClientConfig,
+        specified_iface: Option<&str>,
+        handshake_timeout: Duration,
+    ) -> Result<Self, std::io::Error> {
         let bind_addr: SocketAddr = if peer_addr.is_ipv6() {
             "[::]:0".parse().unwrap()
         } else {
             "0.0.0.0:0".parse().unwrap()
         };
 
-        let mut root_store = rustls::RootCertStore::empty();
-        root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-
-        let mut tls_config = rustls::ClientConfig::builder()
-            .with_root_certificates(root_store)
-            .with_no_client_auth();
-        tls_config.alpn_protocols = vec![b"h3".to_vec()];
-
-        let quic_crypto = quinn::crypto::rustls::QuicClientConfig::try_from(tls_config)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
-        let mut client_config = quinn::ClientConfig::new(Arc::new(quic_crypto));
-
-        let mut transport = quinn::TransportConfig::default();
-        transport.max_idle_timeout(Some(Duration::from_secs(10).try_into().unwrap()));
-        transport.initial_rtt(Duration::from_millis(50));
-        client_config.transport_config(Arc::new(transport));
-
-        let mut endpoint = quinn::Endpoint::client(bind_addr)?;
+        let mut endpoint = if let Some(iface) = specified_iface {
+            let domain = if peer_addr.is_ipv6() {
+                socket2::Domain::IPV6
+            } else {
+                socket2::Domain::IPV4
+            };
+            let udp_sock =
+                socket2::Socket::new(domain, socket2::Type::DGRAM, Some(socket2::Protocol::UDP))?;
+            crate::platform::bind_socket_to_interface(&udp_sock, iface, peer_addr.is_ipv6())?;
+            udp_sock.set_nonblocking(true)?;
+            udp_sock.bind(&socket2::SockAddr::from(bind_addr))?;
+            let std_udp: std::net::UdpSocket = udp_sock.into();
+            quinn::Endpoint::new(
+                quinn::EndpointConfig::default(),
+                None,
+                std_udp,
+                Arc::new(quinn::TokioRuntime),
+            )?
+        } else {
+            quinn::Endpoint::client(bind_addr)?
+        };
         endpoint.set_default_client_config(client_config);
 
         let connecting = endpoint.connect(peer_addr, host).map_err(|e| {
@@ -65,12 +150,15 @@ impl H3Client {
             )
         })?;
 
-        let quinn_conn = tokio::time::timeout(Duration::from_secs(4), connecting)
+        let quinn_conn = tokio::time::timeout(handshake_timeout, connecting)
             .await
             .map_err(|_| {
                 std::io::Error::new(
                     std::io::ErrorKind::TimedOut,
-                    "QUIC handshake timed out after 4s (UDP port 443 may be filtered by firewall or ISP)",
+                    format!(
+                        "QUIC handshake timed out after {}ms",
+                        handshake_timeout.as_millis()
+                    ),
                 )
             })?
             .map_err(|e| {
@@ -125,8 +213,7 @@ impl H3Client {
         let req = Request::builder()
             .method(Method::GET)
             .uri(format!("https://{}{}", self.host, path))
-            .header("Host", &self.host)
-            .header("User-Agent", "kiwi/1.0.0")
+            .header("User-Agent", USER_AGENT)
             .header("Accept", "*/*")
             .body(())
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
@@ -181,8 +268,7 @@ impl H3Client {
             let req = Request::builder()
                 .method(Method::GET)
                 .uri(format!("https://{}{}", host, path))
-                .header("Host", &host)
-                .header("User-Agent", "kiwi/1.0.0")
+                .header("User-Agent", USER_AGENT)
                 .header("Accept", "*/*")
                 .body(())
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
@@ -252,7 +338,7 @@ impl H3Client {
         Ok(telemetry)
     }
 
-    /// Run bulk upload stream over HTTP/3 QUIC
+    /// Run bulk upload stream over HTTP/3 QUIC with adaptive sizing and server-ACK byte accounting
     pub async fn run_upload_stream(
         mut send_request: h3::client::SendRequest<h3_quinn::OpenStreams, Bytes>,
         host: String,
@@ -263,14 +349,15 @@ impl H3Client {
         let mut telemetry = None;
         let upload_chunk_slice = crate::protocol::h2::UPLOAD_BUFFER.clone();
         let chunk_size = 65536;
+        let mut req_size: usize = 262_144;
 
         while !stop_signal.load(Ordering::Relaxed) {
+            let req_start = Instant::now();
             let path = crate::protocol::upload_path(&host);
             let req = Request::builder()
                 .method(Method::POST)
                 .uri(format!("https://{}{}", host, path))
-                .header("Host", &host)
-                .header("User-Agent", "kiwi/1.0.0")
+                .header("User-Agent", USER_AGENT)
                 .header("Content-Type", "application/octet-stream")
                 .body(())
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
@@ -280,46 +367,52 @@ impl H3Client {
                 Err(_) => break,
             };
 
-            let mut local_batch: u64 = 0;
-            let mut offset = 0;
+            let mut sent = 0usize;
 
-            while !stop_signal.load(Ordering::Relaxed)
-                && offset + chunk_size <= upload_chunk_slice.len()
-            {
-                let sub_slice = upload_chunk_slice.slice(offset..offset + chunk_size);
+            while !stop_signal.load(Ordering::Relaxed) && sent < req_size {
+                let buf_offset = sent % upload_chunk_slice.len();
+                let to_send = (req_size - sent)
+                    .min(upload_chunk_slice.len() - buf_offset)
+                    .min(chunk_size);
+                let sub_slice = upload_chunk_slice.slice(buf_offset..buf_offset + to_send);
                 if stream.send_data(sub_slice).await.is_err() {
                     break;
                 }
-                offset += chunk_size;
-                local_batch += chunk_size as u64;
-
-                if local_batch >= 65536 {
-                    total_counter.fetch_add(local_batch, Ordering::Relaxed);
-                    local_batch = 0;
-                }
+                sent += to_send;
 
                 if probe_pending.load(Ordering::Relaxed) {
-                    if local_batch > 0 {
-                        total_counter.fetch_add(local_batch, Ordering::Relaxed);
-                        local_batch = 0;
-                    }
                     tokio::task::yield_now().await;
                 }
             }
 
             let _ = stream.finish().await;
 
-            if local_batch > 0 {
-                total_counter.fetch_add(local_batch, Ordering::Relaxed);
+            if sent < req_size {
+                break;
             }
 
             if let Ok(resp) = stream.recv_response().await {
-                if resp.status() == http::StatusCode::TOO_MANY_REQUESTS {
+                let status = resp.status();
+                if status == http::StatusCode::TOO_MANY_REQUESTS {
+                    req_size = (req_size / 2).max(65_536);
                     tokio::time::sleep(Duration::from_millis(100)).await;
+                } else if status.is_success() {
+                    total_counter.fetch_add(req_size as u64, Ordering::Relaxed);
+                    if telemetry.is_none() {
+                        telemetry = Some(parse_edge_telemetry(resp.headers()));
+                    }
+                    if req_start.elapsed() < Duration::from_millis(250) {
+                        req_size = (req_size * 2).min(2_097_152);
+                    }
+                } else {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
                 }
-                if telemetry.is_none() && resp.status().is_success() {
-                    telemetry = Some(parse_edge_telemetry(resp.headers()));
+                while let Ok(Some(mut chunk)) = stream.recv_data().await {
+                    let rem = chunk.remaining();
+                    chunk.advance(rem);
                 }
+            } else {
+                break;
             }
         }
 

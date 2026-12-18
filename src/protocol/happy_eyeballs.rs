@@ -1,11 +1,12 @@
-use crate::platform::apply_socket_optimizations;
+use crate::platform::{apply_socket_optimizations, bind_socket_to_interface};
 use crate::protocol::dns::DnsCandidates;
 use crate::protocol::stream::AnyStream;
 use crate::protocol::tls::get_tls_connector;
 use rustls::pki_types::ServerName;
+use socket2::{Domain, Protocol, Socket, Type};
 use std::net::SocketAddr;
 use std::time::Duration;
-use tokio::net::TcpStream;
+use tokio::net::{TcpSocket, TcpStream};
 use tokio::time::sleep;
 
 const CONNECTION_ATTEMPT_DELAY: Duration = Duration::from_millis(250);
@@ -107,7 +108,10 @@ pub async fn connect_happy_eyeballs_ext(
                 .map_err(|_| {
                     std::io::Error::new(
                         std::io::ErrorKind::TimedOut,
-                        "IPv4 fallback TLS handshake timed out after 5s",
+                        format!(
+                            "IPv4 fallback TLS handshake timed out after {}ms",
+                            TLS_HANDSHAKE_TIMEOUT.as_millis()
+                        ),
                     )
                 })??;
                 let alpn = v4_tls.get_ref().1.alpn_protocol().map(|p| p.to_vec());
@@ -125,7 +129,7 @@ pub async fn connect_happy_eyeballs_ext(
             }
         }
     } else {
-        // Direct TLS handshake (IPv4 or IPv6 without fallback) with 5s timeout guard
+        // Direct TLS handshake (IPv4 or IPv6 without fallback)
         let tls_stream = tokio::time::timeout(
             TLS_HANDSHAKE_TIMEOUT,
             connector.connect(server_name, tcp_stream),
@@ -134,7 +138,10 @@ pub async fn connect_happy_eyeballs_ext(
         .map_err(|_| {
             std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                "TLS handshake timed out after 5s",
+                format!(
+                    "TLS handshake timed out after {}ms",
+                    TLS_HANDSHAKE_TIMEOUT.as_millis()
+                ),
             )
         })??;
         let alpn = tls_stream.get_ref().1.alpn_protocol().map(|p| p.to_vec());
@@ -256,12 +263,38 @@ async fn connect_single(
     addr: SocketAddr,
     specified_iface: Option<&str>,
 ) -> Result<TcpStream, std::io::Error> {
-    let stream = tokio::time::timeout(TCP_CONNECT_TIMEOUT, TcpStream::connect(addr))
+    let domain = if addr.is_ipv6() {
+        Domain::IPV6
+    } else {
+        Domain::IPV4
+    };
+    let sock = Socket::new(domain, Type::STREAM, Some(Protocol::TCP))?;
+    sock.set_nonblocking(true)?;
+    let _ = sock.set_tcp_nodelay(true);
+
+    // Bind to interface BEFORE initiating TCP handshake! Propagate errors on invalid/forbidden iface.
+    if let Some(iface) = specified_iface {
+        bind_socket_to_interface(&sock, iface, addr.is_ipv6()).map_err(|e| {
+            std::io::Error::new(
+                e.kind(),
+                format!("Failed to bind socket to interface '{}': {}", iface, e),
+            )
+        })?;
+    }
+
+    let std_stream: std::net::TcpStream = sock.into();
+    let tcp_socket = TcpSocket::from_std_stream(std_stream);
+
+    let stream = tokio::time::timeout(TCP_CONNECT_TIMEOUT, tcp_socket.connect(addr))
         .await
         .map_err(|_| {
             std::io::Error::new(
                 std::io::ErrorKind::TimedOut,
-                format!("TCP connection to {} timed out after 5s", addr),
+                format!(
+                    "TCP connection to {} timed out after {}ms",
+                    addr,
+                    TCP_CONNECT_TIMEOUT.as_millis()
+                ),
             )
         })??;
     let _ = stream.set_nodelay(true);

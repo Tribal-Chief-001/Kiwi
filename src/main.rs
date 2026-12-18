@@ -12,14 +12,26 @@ fn main() {
 
     let cli = Cli::parse();
 
-    // Single-thread Tokio runtime for sub-4MB RSS and deterministic zero-overhead event loop
-    let runtime = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime_res = if cli.server || cli.connections > 1 {
+        let workers = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(2)
+            .min(cli.connections.clamp(2, 8));
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(workers)
+            .enable_all()
+            .build()
+    } else {
+        // Single-thread Tokio runtime for minimal RSS and low-overhead event loop
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+    };
+
+    let runtime = match runtime_res {
         Ok(rt) => rt,
         Err(e) => {
-            eprintln!("[!] Failed to build Tokio single-thread runtime: {}", e);
+            eprintln!("[!] Failed to build Tokio runtime: {}", e);
             std::process::exit(1);
         }
     };
@@ -40,7 +52,9 @@ fn main() {
         setup_signal_handlers();
 
         if let Err(e) = engine::run_benchmark(&cli).await {
-            restore_terminal();
+            if !cli.is_json_effective() && !cli.is_plain_effective() {
+                restore_terminal();
+            }
             eprintln!("[!] Kiwi benchmark failed: {}", e);
             std::process::exit(1);
         }

@@ -1,6 +1,6 @@
 use crate::metrics::EdgeTelemetry;
 use crate::protocol::telemetry::parse_edge_telemetry;
-use crate::protocol::{PROBE_TIMEOUT, ProbePendingGuard};
+use crate::protocol::{PROBE_TIMEOUT, ProbePendingGuard, USER_AGENT};
 use http::HeaderMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -8,6 +8,10 @@ use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::protocol::AnyStream;
+use crate::protocol::stream::{SharedFd, TrackedStream};
+
+const MAX_HEADER_BYTES: usize = 65536;
+const MAX_LINE_BYTES: usize = 8192;
 
 #[derive(Debug, Clone)]
 pub struct HttpResponseMeta {
@@ -19,20 +23,24 @@ pub struct HttpResponseMeta {
 }
 
 pub struct Http1Client {
-    pub stream: AnyStream,
+    pub stream: TrackedStream,
     pub host: String,
     pub read_buf: Vec<u8>,
     pub raw_fd: Option<i32>,
+    pub fd_slot: SharedFd,
 }
 
 impl Http1Client {
     pub fn new(stream: AnyStream, host: String) -> Self {
         let raw_fd = stream.raw_fd();
+        let tracked = TrackedStream::new(stream);
+        let fd_slot = tracked.fd_slot();
         Http1Client {
-            stream,
+            stream: tracked,
             host,
             read_buf: Vec::with_capacity(4096),
             raw_fd,
+            fd_slot,
         }
     }
 
@@ -60,8 +68,8 @@ impl Http1Client {
 
         let path = crate::protocol::download_path(&self.host, 0);
         let req = format!(
-            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: kiwi/1.0.0\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n",
-            path, self.host
+            "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n",
+            path, self.host, USER_AGENT
         );
 
         let start = Instant::now();
@@ -109,8 +117,8 @@ impl Http1Client {
             let path = crate::protocol::download_path(&self.host, current_chunk_bytes);
             let req_start = Instant::now();
             let req = format!(
-                "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: kiwi/1.0.0\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n",
-                path, self.host
+                "GET {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nAccept: */*\r\nConnection: keep-alive\r\n\r\n",
+                path, self.host, USER_AGENT
             );
 
             if self.stream.write_all(req.as_bytes()).await.is_err() {
@@ -130,7 +138,13 @@ impl Http1Client {
             if meta.status_code == 429 {
                 // Rate limited: back off and reduce chunk size
                 current_chunk_bytes = (current_chunk_bytes / 2).max(250_000);
-                let _ = self.drain_body(meta.is_chunked, meta.content_length).await;
+                if self
+                    .drain_body(meta.is_chunked, meta.content_length)
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 if meta.connection_close {
                     break;
@@ -140,7 +154,13 @@ impl Http1Client {
 
             if !is_success {
                 // Server error / unexpected status: back off slightly and drain body
-                let _ = self.drain_body(meta.is_chunked, meta.content_length).await;
+                if self
+                    .drain_body(meta.is_chunked, meta.content_length)
+                    .await
+                    .is_err()
+                {
+                    break;
+                }
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                 if meta.connection_close {
                     break;
@@ -156,17 +176,24 @@ impl Http1Client {
 
             if meta.is_chunked {
                 // Decode Chunked Transfer Encoding
+                let mut stream_broken = false;
                 loop {
                     if stop_signal.load(Ordering::Relaxed) {
+                        stream_broken = true;
                         break;
                     }
                     let chunk_size = match self.read_chunk_size().await {
                         Ok(sz) => sz,
-                        Err(_) => break,
+                        Err(_) => {
+                            stream_broken = true;
+                            break;
+                        }
                     };
                     if chunk_size == 0 {
                         // Read trailing CRLF and optional trailers
-                        let _ = self.drain_chunked_trailers().await;
+                        if self.drain_chunked_trailers().await.is_err() {
+                            stream_broken = true;
+                        }
                         break;
                     }
 
@@ -183,9 +210,11 @@ impl Http1Client {
                     while remaining > 0 && !stop_signal.load(Ordering::Relaxed) {
                         let to_read = remaining.min(sink.len() as u64) as usize;
                         let n = match self.stream.read(&mut sink[..to_read]).await {
-                            Ok(0) => break,
+                            Ok(0) | Err(_) => {
+                                stream_broken = true;
+                                break;
+                            }
                             Ok(n) => n,
-                            Err(_) => break,
                         };
                         remaining -= n as u64;
                         local_batch += n as u64;
@@ -209,12 +238,16 @@ impl Http1Client {
                         local_batch = 0;
                     }
 
-                    if remaining > 0 {
+                    if remaining > 0 || stream_broken {
+                        stream_broken = true;
                         break;
                     }
 
                     // Read chunk trailing CRLF
-                    let _ = self.read_exact_bytes(2).await;
+                    if self.read_exact_bytes(2).await.is_err() {
+                        stream_broken = true;
+                        break;
+                    }
                 }
 
                 if local_batch > 0 {
@@ -222,7 +255,7 @@ impl Http1Client {
                     local_batch = 0;
                 }
 
-                if meta.connection_close {
+                if stream_broken || meta.connection_close {
                     break;
                 }
             } else if let Some(mut remaining) = meta.content_length {
@@ -303,7 +336,7 @@ impl Http1Client {
         Ok(telemetry)
     }
 
-    /// Run bulk upload stream posting pre-seeded static slices
+    /// Run bulk upload stream posting pre-seeded static slices with adaptive sizing and server-ACK byte accounting.
     pub async fn run_upload_stream(
         mut self,
         total_counter: Arc<AtomicU64>,
@@ -312,56 +345,45 @@ impl Http1Client {
     ) -> Result<Option<EdgeTelemetry>, std::io::Error> {
         let mut telemetry = None;
         let upload_data = &crate::protocol::h2::UPLOAD_BUFFER;
-        let req_size = 131072; // 128 KB per upload chunk request
-        let chunk_size = 32768; // 32 KB write slices
+        // Adaptive upload chunk: start at 128 KB for lossy links, scale up to 2 MB on fast pipes
+        // so high-BDP HTTP/1.1 keep-alive uploads are not RTT stop-and-wait bottlenecked.
+        let mut req_size: usize = 131_072;
+        let write_slice_size = 32768;
 
         let path = crate::protocol::upload_path(&self.host);
         while !stop_signal.load(Ordering::Relaxed) {
+            let req_start = Instant::now();
             let req_header = format!(
-                "POST {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: kiwi/1.0.0\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
-                path, self.host, req_size
+                "POST {} HTTP/1.1\r\nHost: {}\r\nUser-Agent: {}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+                path, self.host, USER_AGENT, req_size
             );
 
             if self.stream.write_all(req_header.as_bytes()).await.is_err() {
                 break;
             }
 
-            let mut offset = 0;
-            let mut local_batch: u64 = 0;
-
-            while offset < req_size && !stop_signal.load(Ordering::Relaxed) {
-                let end = (offset + chunk_size).min(req_size);
-                let slice = &upload_data[offset..end];
+            let mut sent = 0usize;
+            while sent < req_size && !stop_signal.load(Ordering::Relaxed) {
+                let buf_offset = sent % upload_data.len();
+                let to_write = (req_size - sent)
+                    .min(upload_data.len() - buf_offset)
+                    .min(write_slice_size);
+                let slice = &upload_data[buf_offset..buf_offset + to_write];
 
                 if self.stream.write_all(slice).await.is_err() {
                     break;
                 }
-                let len = slice.len();
-                offset += len;
-                local_batch += len as u64;
-
-                if local_batch >= 65536 {
-                    total_counter.fetch_add(local_batch, Ordering::Relaxed);
-                    local_batch = 0;
-                }
+                sent += to_write;
 
                 if probe_pending.load(Ordering::Relaxed) {
-                    if local_batch > 0 {
-                        total_counter.fetch_add(local_batch, Ordering::Relaxed);
-                        local_batch = 0;
-                    }
                     tokio::task::yield_now().await;
                 }
             }
 
             let _ = self.stream.flush().await;
 
-            if local_batch > 0 {
-                total_counter.fetch_add(local_batch, Ordering::Relaxed);
-            }
-
-            if offset < req_size {
-                // If cancelled before finishing Content-Length, drop socket and exit cleanly
+            if sent < req_size {
+                // Cancelled before completing Content-Length: drop socket cleanly without falsely counting buffered bytes
                 break;
             }
 
@@ -373,6 +395,7 @@ impl Http1Client {
             let is_success = meta.status_code >= 200 && meta.status_code < 300;
 
             if meta.status_code == 429 {
+                req_size = (req_size / 2).max(65_536);
                 let _ = self.drain_body(meta.is_chunked, meta.content_length).await;
                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                 if meta.connection_close {
@@ -390,7 +413,10 @@ impl Http1Client {
                 continue;
             }
 
-            if telemetry.is_none() && is_success {
+            // Server confirmed 2xx receipt of full POST payload — commit bytes accurately
+            total_counter.fetch_add(req_size as u64, Ordering::Relaxed);
+
+            if telemetry.is_none() {
                 telemetry = Some(parse_edge_telemetry(&meta.headers));
             }
 
@@ -403,12 +429,17 @@ impl Http1Client {
             {
                 break;
             }
+
+            // Ramp up POST size on fast links to saturate pipe
+            if req_start.elapsed() < Duration::from_millis(250) {
+                req_size = (req_size * 2).min(2_097_152);
+            }
         }
 
         Ok(telemetry)
     }
 
-    /// Read HTTP/1.1 response header block until \r\n\r\n and return parsed HttpResponseMeta
+    /// Read HTTP/1.1 response header block until \r\n\r\n with size cap and strict status validation
     pub async fn read_response_headers(&mut self) -> Result<HttpResponseMeta, std::io::Error> {
         let mut buf = [0u8; 1024];
         let mut header_bytes = Vec::with_capacity(2048);
@@ -421,12 +452,21 @@ impl Http1Client {
 
         let delimiter = b"\r\n\r\n";
         let mut split_pos = None;
+        let mut scan_from = 0usize;
 
         while split_pos.is_none() {
-            if let Some(pos) = header_bytes.windows(4).position(|w| w == delimiter) {
-                split_pos = Some(pos);
+            let search_slice = &header_bytes[scan_from..];
+            if let Some(rel_pos) = search_slice.windows(4).position(|w| w == delimiter) {
+                split_pos = Some(scan_from + rel_pos);
                 break;
             }
+            if header_bytes.len() > MAX_HEADER_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "HTTP response header block exceeded 64KB cap",
+                ));
+            }
+            scan_from = header_bytes.len().saturating_sub(3);
 
             let n = self.stream.read(&mut buf).await?;
             if n == 0 {
@@ -453,12 +493,29 @@ impl Http1Client {
         let status_line = header_text
             .lines()
             .find(|l| !l.trim().is_empty())
-            .unwrap_or("");
-        let status_code: u16 = status_line
-            .split_whitespace()
-            .nth(1)
-            .and_then(|s| s.parse().ok())
-            .unwrap_or(200);
+            .ok_or_else(|| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Empty HTTP response status line",
+                )
+            })?;
+
+        let mut parts = status_line.split_whitespace();
+        let version = parts.next().unwrap_or("");
+        let status_str = parts.next().unwrap_or("");
+        let status_code: u16 = if version.starts_with("HTTP/") && status_str.len() == 3 {
+            status_str.parse().map_err(|_| {
+                std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    format!("Malformed HTTP status code in line: {}", status_line),
+                )
+            })?
+        } else {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("Malformed HTTP status line: {}", status_line),
+            ));
+        };
 
         let mut headers = HeaderMap::new();
         let mut content_length = None;
@@ -507,7 +564,19 @@ impl Http1Client {
 
     async fn fill_buf_until_crlf(&mut self) -> Result<usize, std::io::Error> {
         let mut temp = [0u8; 512];
-        while !self.read_buf.windows(2).any(|w| w == b"\r\n") {
+        let mut scan_from = 0usize;
+        loop {
+            let slice = &self.read_buf[scan_from..];
+            if let Some(rel) = slice.windows(2).position(|w| w == b"\r\n") {
+                return Ok(scan_from + rel);
+            }
+            if self.read_buf.len() > MAX_LINE_BYTES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "Chunked header line exceeded 8KB cap",
+                ));
+            }
+            scan_from = self.read_buf.len().saturating_sub(1);
             let n = self.stream.read(&mut temp).await?;
             if n == 0 {
                 return Err(std::io::Error::new(
@@ -517,8 +586,6 @@ impl Http1Client {
             }
             self.read_buf.extend_from_slice(&temp[..n]);
         }
-        let pos = self.read_buf.windows(2).position(|w| w == b"\r\n").unwrap();
-        Ok(pos)
     }
 
     async fn read_chunk_size(&mut self) -> Result<usize, std::io::Error> {
@@ -554,6 +621,27 @@ impl Http1Client {
         Ok(out)
     }
 
+    async fn drain_exact_to_sink(&mut self, mut count: u64) -> Result<(), std::io::Error> {
+        if !self.read_buf.is_empty() {
+            let take = (self.read_buf.len() as u64).min(count);
+            count -= take;
+            self.read_buf.drain(..take as usize);
+        }
+        let mut sink = [0u8; 4096];
+        while count > 0 {
+            let to_read = count.min(sink.len() as u64) as usize;
+            let n = self.stream.read(&mut sink[..to_read]).await?;
+            if n == 0 {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "EOF while draining exact bytes",
+                ));
+            }
+            count -= n as u64;
+        }
+        Ok(())
+    }
+
     async fn drain_chunked_trailers(&mut self) -> Result<(), std::io::Error> {
         loop {
             let pos = self.fill_buf_until_crlf().await?;
@@ -578,27 +666,11 @@ impl Http1Client {
                     self.drain_chunked_trailers().await?;
                     break;
                 }
-                let _ = self.read_exact_bytes(sz).await?;
-                let _ = self.read_exact_bytes(2).await?; // Trailing CRLF
+                self.drain_exact_to_sink(sz as u64).await?;
+                self.drain_exact_to_sink(2).await?; // Trailing CRLF
             }
-        } else if let Some(mut remaining) = content_length {
-            if !self.read_buf.is_empty() {
-                let take = (self.read_buf.len() as u64).min(remaining);
-                remaining -= take;
-                self.read_buf.drain(..take as usize);
-            }
-            let mut sink = [0u8; 4096];
-            while remaining > 0 {
-                let to_read = remaining.min(sink.len() as u64) as usize;
-                let n = self.stream.read(&mut sink[..to_read]).await?;
-                if n == 0 {
-                    return Err(std::io::Error::new(
-                        std::io::ErrorKind::UnexpectedEof,
-                        "EOF while draining HTTP response body",
-                    ));
-                }
-                remaining -= n as u64;
-            }
+        } else if let Some(remaining) = content_length {
+            self.drain_exact_to_sink(remaining).await?;
         }
         Ok(())
     }

@@ -105,30 +105,53 @@ pub struct BufferbloatGrade {
 
 impl BufferbloatGrade {
     pub fn compute(idle_median_ms: f64, down_p90_ms: f64, up_p90_ms: Option<f64>) -> Self {
+        Self::compute_with_loss(idle_median_ms, down_p90_ms, 0.0, up_p90_ms, 0.0)
+    }
+
+    pub fn compute_with_loss(
+        idle_median_ms: f64,
+        down_p90_ms: f64,
+        down_loss_pct: f64,
+        up_p90_ms: Option<f64>,
+        up_loss_pct: f64,
+    ) -> Self {
         let idle_median_ms = if idle_median_ms.is_finite() && idle_median_ms >= 0.0 {
             idle_median_ms
         } else {
             0.0
         };
-        let down_p90_ms = if down_p90_ms.is_finite() && down_p90_ms >= 0.0 {
-            down_p90_ms
+        let valid_down = if down_p90_ms.is_finite() && down_p90_ms > 0.0 {
+            Some(down_p90_ms)
         } else {
-            0.0
+            None
         };
-        let working_rtt_ms = match up_p90_ms {
-            Some(up) if up.is_finite() && up > 0.0 => (down_p90_ms + up) / 2.0,
-            _ => down_p90_ms,
+        let valid_up = up_p90_ms.filter(|u| u.is_finite() && *u > 0.0);
+
+        let working_rtt_ms = match (valid_down, valid_up) {
+            (Some(d), Some(u)) => (d + u) / 2.0,
+            (Some(d), None) => d,
+            (None, Some(u)) => u,
+            (None, None) => 0.0,
         };
 
-        let rpm = if working_rtt_ms > 0.0 {
-            ((60_000.0 / working_rtt_ms).round() as u64).min(999_999) as u32
-        } else {
+        let severe_probe_loss = (down_loss_pct.is_finite() && down_loss_pct >= 100.0)
+            || (up_loss_pct.is_finite() && up_loss_pct >= 100.0)
+            || ((down_loss_pct.max(0.0) + up_loss_pct.max(0.0)) / 2.0) >= 50.0;
+
+        let rpm = if severe_probe_loss || working_rtt_ms <= 0.0 {
             0
+        } else {
+            ((60_000.0 / working_rtt_ms).round() as u64).min(999_999) as u32
         };
 
         let delta_ms = (working_rtt_ms - idle_median_ms).max(0.0);
 
-        let (grade, rating_label) = if rpm >= 1200 && delta_ms <= 15.0 {
+        let (grade, rating_label) = if severe_probe_loss {
+            (
+                "F".to_string(),
+                "SEVERE PACKET LOSS / UNRESPONSIVE".to_string(),
+            )
+        } else if rpm >= 1200 && delta_ms <= 15.0 {
             ("A+".to_string(), "ULTRA RESPONSIVE".to_string())
         } else if rpm >= 800 && delta_ms <= 35.0 {
             ("A".to_string(), "EXCELLENT".to_string())
@@ -167,22 +190,59 @@ pub struct ResourceProfile {
 }
 
 impl ResourceProfile {
-    /// Read current process Resident Set Size (RSS) in Megabytes
+    /// Read current process Peak Resident Set Size (RSS) in Megabytes from OS kernel APIs.
     pub fn current_rss_mb() -> f64 {
         #[cfg(target_os = "linux")]
         {
-            if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
-                let parts: Vec<&str> = statm.split_whitespace().collect();
-                if parts.len() >= 2
-                    && let Ok(pages) = parts[1].parse::<u64>()
-                {
-                    // Linux sysconf(_SC_PAGESIZE) is typically 4096 bytes
-                    return (pages * 4096) as f64 / (1024.0 * 1024.0);
+            // ru_maxrss on Linux is reported in KiB regardless of kernel page size (4KB/16KB/64KB).
+            unsafe {
+                let mut usage: libc::rusage = std::mem::zeroed();
+                if libc::getrusage(libc::RUSAGE_SELF, &mut usage) == 0 && usage.ru_maxrss > 0 {
+                    return usage.ru_maxrss as f64 / 1024.0;
                 }
             }
+            if let Ok(status) = std::fs::read_to_string("/proc/self/status") {
+                for line in status.lines() {
+                    if let Some(rest) = line.strip_prefix("VmHWM:")
+                        && let Some(kb_str) = rest.split_whitespace().next()
+                        && let Ok(kb) = kb_str.parse::<u64>()
+                    {
+                        return kb as f64 / 1024.0;
+                    }
+                }
+            }
+            0.0
         }
-        // Fallback baseline for non-Linux or container restricted
-        3.2
+        #[cfg(target_os = "macos")]
+        {
+            // ru_maxrss on Darwin/macOS is reported in bytes.
+            unsafe {
+                let mut usage: libc::rusage = std::mem::zeroed();
+                if libc::getrusage(libc::RUSAGE_SELF, &mut usage) == 0 && usage.ru_maxrss > 0 {
+                    return usage.ru_maxrss as f64 / (1024.0 * 1024.0);
+                }
+            }
+            0.0
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use windows_sys::Win32::System::ProcessStatus::{
+                K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+            };
+            use windows_sys::Win32::System::Threading::GetCurrentProcess;
+            unsafe {
+                let mut pmc: PROCESS_MEMORY_COUNTERS = std::mem::zeroed();
+                pmc.cb = std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+                if K32GetProcessMemoryInfo(GetCurrentProcess(), &mut pmc, pmc.cb) != 0 {
+                    return pmc.PeakWorkingSetSize as f64 / (1024.0 * 1024.0);
+                }
+            }
+            0.0
+        }
+        #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+        {
+            0.0
+        }
     }
 }
 
@@ -219,13 +279,25 @@ impl IspAuditReport {
         } else {
             0.0
         };
-        let ratio = if on_net_mbps > 0.0 {
-            (anycast_mbps / on_net_mbps).clamp(0.0, 10.0)
-        } else if anycast_mbps > 0.0 {
-            1.0
-        } else {
-            0.0
-        };
+        if anycast_mbps <= 0.0 || on_net_mbps <= 0.0 {
+            return Self {
+                anycast_host: anycast_host.to_string(),
+                anycast_download_mbps: anycast_mbps,
+                anycast_idle_latency_ms: anycast_latency_ms,
+                on_net_host: on_net_host.to_string(),
+                on_net_download_mbps: on_net_mbps,
+                on_net_idle_latency_ms: on_net_latency_ms,
+                neutrality_ratio: 0.0,
+                is_throttled: false,
+                verdict: "INCONCLUSIVE · TARGET UNREACHABLE".to_string(),
+                analysis: format!(
+                    "Audit incomplete: zero throughput measured (Transit {:.1} Mbps vs Comparison {:.1} Mbps).",
+                    anycast_mbps, on_net_mbps
+                ),
+            };
+        }
+
+        let ratio = (anycast_mbps / on_net_mbps).clamp(0.0, 10.0);
 
         let (is_throttled, verdict, analysis) = if ratio >= 0.85 {
             (

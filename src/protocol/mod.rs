@@ -12,6 +12,9 @@ pub use stream::AnyStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+/// Dynamic User-Agent bound to package version
+pub const USER_AGENT: &str = concat!("kiwi/", env!("CARGO_PKG_VERSION"));
+
 /// Maximum duration permitted for an individual in-band or idle latency probe.
 pub const PROBE_TIMEOUT: Duration = Duration::from_millis(1200);
 

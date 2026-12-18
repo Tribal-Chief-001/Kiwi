@@ -1,24 +1,34 @@
 use clap::Parser;
 use std::io::IsTerminal;
 
+fn parse_positive_usize(s: &str) -> Result<usize, String> {
+    let val: usize = s
+        .parse()
+        .map_err(|_| format!("'{}' is not a valid positive integer", s))?;
+    if val == 0 {
+        return Err("must be at least 1".to_string());
+    }
+    Ok(val)
+}
+
 #[derive(Parser, Debug, Clone)]
 #[command(
     name = "kiwi",
     author = "Kiwi Engineering Team",
     version = env!("CARGO_PKG_VERSION"),
-    about = "🥝 State-of-the-Art Zero-Footprint 2026 CLI Network Intelligence Engine"
+    about = "🥝 State-of-the-Art Zero-Hijack CLI Network Intelligence Engine"
 )]
 pub struct Cli {
     /// Output machine-readable JSON format
-    #[arg(long)]
+    #[arg(long, conflicts_with = "prometheus")]
     pub json: bool,
 
     /// Ultra-fast 2-second sanity check mode
-    #[arg(long)]
+    #[arg(long, conflicts_with = "deep")]
     pub fast: bool,
 
     /// Deep diagnostic mode (10s saturation, extended bufferbloat & TCP audit)
-    #[arg(long)]
+    #[arg(long, conflicts_with = "fast")]
     pub deep: bool,
 
     /// Headless non-interactive plain-text output (no Braille or ANSI overwriting)
@@ -50,11 +60,11 @@ pub struct Cli {
     pub host: String,
 
     /// Number of concurrent multiplexed streams (default: 4)
-    #[arg(long, default_value = "4")]
+    #[arg(long, default_value = "4", value_parser = parse_positive_usize)]
     pub streams: usize,
 
     /// Number of parallel TCP/TLS connections for multi-gigabit line saturation (default: 1)
-    #[arg(long, default_value = "1")]
+    #[arg(long, default_value = "1", value_parser = parse_positive_usize)]
     pub connections: usize,
 
     /// Simultaneous bidirectional full-duplex saturation mode (Apple networkQuality parity)
@@ -74,7 +84,7 @@ pub struct Cli {
     pub server: bool,
 
     /// Output metrics in standard Prometheus exposition format (text 0.0.4)
-    #[arg(long)]
+    #[arg(long, conflicts_with = "json")]
     pub prometheus: bool,
 
     /// ISP speedtest neutrality and cheating audit mode (compares On-Net vs Anycast Transit)

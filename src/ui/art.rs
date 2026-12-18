@@ -9,6 +9,8 @@ pub const ELECTRIC_AMBER: (u8, u8, u8) = (255, 183, 3); // #FFB703 - Warm accent
 pub const BORDER_COLOR: (u8, u8, u8) = (45, 55, 72); // #2D3748 - Sleek slate border
 pub const DIM_GRAY: (u8, u8, u8) = (100, 116, 139); // #64748B - Muted labels
 pub const BRIGHT_WHITE: (u8, u8, u8) = (241, 245, 249); // #F1F5F9 - Text highlight
+pub const SLATE_TRACK: (u8, u8, u8) = (30, 41, 59); // #1E293B - Subtle gauge track
+pub const SOFT_MINT: (u8, u8, u8) = (167, 243, 208); // #A7F3D0 - Mint highlight
 pub const ICE_WHITE: (u8, u8, u8) = (224, 254, 254); // #E0FEFE - Core glow
 
 /// Strip ANSI escape sequences from a string to measure printable width
@@ -33,14 +35,15 @@ pub fn strip_ansi(s: &str) -> String {
     out
 }
 
-/// Approximate display width in terminal columns (accounting for wide emoji and zero-width codepoints)
+/// Approximate display width in terminal columns (strictly 1-col for geometric/braille/block symbols,
+/// 0 for variation selectors/ZWJ, 2 for wide emoji & CJK).
 pub fn char_width(c: char) -> usize {
     let cp = c as u32;
     // Zero-width characters (Variation selectors, zero-width spaces/joiners)
     if (0xFE00..=0xFE0F).contains(&cp) || (0x200B..=0x200D).contains(&cp) {
         0
     } else if (0x1F300..=0x1FAFF).contains(&cp)
-        || (0x2600..=0x27BF).contains(&cp)
+        || matches!(cp, 0x26A1 | 0x2696 | 0x2B07 | 0x2B06)
         || (0x2E80..=0x9FFF).contains(&cp)
         || (0xF900..=0xFAFF).contains(&cp)
         || (0xFF01..=0xFF60).contains(&cp)
@@ -53,6 +56,52 @@ pub fn char_width(c: char) -> usize {
 
 pub fn visible_width(s: &str) -> usize {
     strip_ansi(s).chars().map(char_width).sum()
+}
+
+/// Safely truncate a plain (non-ANSI) UTF-8 string to `max_cols` display columns with `…` on overflow.
+/// Guaranteed never to panic on multi-byte UTF-8 boundaries.
+pub fn truncate_plain_to_width(s: &str, max_cols: usize) -> String {
+    if visible_width(s) <= max_cols {
+        return s.to_string();
+    }
+    if max_cols == 0 {
+        return String::new();
+    }
+    if max_cols == 1 {
+        return "…".to_string();
+    }
+    let limit = max_cols - 1;
+    let mut out = String::with_capacity(s.len());
+    let mut width = 0usize;
+    for c in s.chars() {
+        let w = char_width(c);
+        if width + w > limit {
+            break;
+        }
+        width += w;
+        out.push(c);
+    }
+    out.push('…');
+    out
+}
+
+/// Compactly format client identity (e.g. long IPv6 + ASN) to fit `max_cols` while preserving `(AS...)`.
+pub fn format_client_identity(ip: &str, asn: Option<u32>, max_cols: usize) -> String {
+    let asn_suffix = match asn {
+        Some(a) => format!(" (AS{})", a),
+        None => String::new(),
+    };
+    let full = format!("{}{}", ip, asn_suffix);
+    if visible_width(&full) <= max_cols {
+        return full;
+    }
+    let suffix_w = visible_width(&asn_suffix);
+    if max_cols > suffix_w + 6 {
+        let ip_budget = max_cols - suffix_w;
+        format!("{}{}", truncate_plain_to_width(ip, ip_budget), asn_suffix)
+    } else {
+        truncate_plain_to_width(&full, max_cols)
+    }
 }
 
 pub fn color_fg(s: &str, rgb: (u8, u8, u8)) -> String {

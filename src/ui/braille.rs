@@ -174,19 +174,65 @@ pub fn render_phosphor_canvas(history: &[f64], char_width: usize) -> (String, St
     (top_out, bot_out)
 }
 
-/// Renders a TrueColor dynamic tachometer gauge with neon gradient fill:
-/// `[████████░░░░░░]`
-pub fn render_colored_tachometer(current_mbps: f64, max_mbps: f64, bar_width: usize) -> String {
-    use crate::ui::art::{CYBER_CYAN, ELECTRIC_AMBER, KIWI_EMERALD, NEON_MAGENTA, multi_lerp};
+/// Renders a TrueColor 8x-subcharacter precision tachometer gauge with sleek slate track:
+/// `██████████▋───────`
+pub fn render_sleek_gauge(
+    current_mbps: f64,
+    max_mbps: f64,
+    bar_width: usize,
+    stops: &[(f64, (u8, u8, u8))],
+) -> String {
+    use crate::ui::art::{SLATE_TRACK, multi_lerp};
 
-    let ratio = if max_mbps > 0.0 {
+    if bar_width == 0 {
+        return String::new();
+    }
+
+    let ratio = if max_mbps > 0.0 && current_mbps.is_finite() {
         (current_mbps / max_mbps).clamp(0.0, 1.0)
     } else {
         0.0
     };
 
-    let filled_len = (ratio * bar_width as f64).round() as usize;
-    let unfilled_len = bar_width.saturating_sub(filled_len);
+    let sub_blocks = [' ', '▏', '▎', '▍', '▌', '▋', '▊', '▉', '█'];
+    let total_eighths = (ratio * (bar_width as f64) * 8.0).round() as usize;
+    let full_cells = (total_eighths / 8).min(bar_width);
+    let rem_eighth = total_eighths % 8;
+
+    let mut out = String::with_capacity(bar_width * 22 + 24);
+    out.push_str("\x1b[38;2;71;85;105m[\x1b[0m");
+
+    for i in 0..bar_width {
+        let t = if bar_width > 1 {
+            i as f64 / (bar_width - 1) as f64
+        } else {
+            0.5
+        };
+        if i < full_cells {
+            let rgb = multi_lerp(stops, t);
+            out.push_str(&format!("\x1b[38;2;{};{};{}m█", rgb.0, rgb.1, rgb.2));
+        } else if i == full_cells && rem_eighth > 0 {
+            let rgb = multi_lerp(stops, t);
+            out.push_str(&format!(
+                "\x1b[38;2;{};{};{}m{}",
+                rgb.0, rgb.1, rgb.2, sub_blocks[rem_eighth]
+            ));
+        } else {
+            out.push_str(&format!(
+                "\x1b[38;2;{};{};{}m─",
+                SLATE_TRACK.0, SLATE_TRACK.1, SLATE_TRACK.2
+            ));
+        }
+    }
+
+    out.push_str("\x1b[38;2;71;85;105m]\x1b[0m");
+    out
+}
+
+/// Renders a TrueColor dynamic tachometer gauge with neon gradient fill:
+/// `[████████░░░░░░]`
+pub fn render_colored_tachometer(current_mbps: f64, max_mbps: f64, bar_width: usize) -> String {
+    use crate::ui::art::{CYBER_CYAN, ELECTRIC_AMBER, KIWI_EMERALD, NEON_MAGENTA};
 
     let stops = [
         (0.0, CYBER_CYAN),
@@ -194,27 +240,7 @@ pub fn render_colored_tachometer(current_mbps: f64, max_mbps: f64, bar_width: us
         (0.85, ELECTRIC_AMBER),
         (1.0, NEON_MAGENTA),
     ];
-
-    let mut out = String::with_capacity(bar_width * 20 + 20);
-    // Subtle slate bracket
-    out.push_str("\x1b[38;2;71;85;105m[\x1b[0m");
-
-    for i in 0..filled_len {
-        let t = if bar_width > 1 {
-            i as f64 / (bar_width - 1) as f64
-        } else {
-            0.5
-        };
-        let rgb = multi_lerp(&stops, t);
-        out.push_str(&format!("\x1b[38;2;{};{};{}m█\x1b[0m", rgb.0, rgb.1, rgb.2));
-    }
-
-    for _ in 0..unfilled_len {
-        out.push_str("\x1b[38;2;51;65;85m░\x1b[0m");
-    }
-
-    out.push_str("\x1b[38;2;71;85;105m]\x1b[0m");
-    out
+    render_sleek_gauge(current_mbps, max_mbps, bar_width, &stops)
 }
 
 /// Calculates an intuitive dynamic gauge upper scale (e.g. 100, 250, 500, 1000, 2500, 5000, 10000 Mbps)

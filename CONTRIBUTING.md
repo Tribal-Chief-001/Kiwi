@@ -30,7 +30,7 @@ cargo build --release
 Before submitting pull requests, ensure all tests, formatting, and linter checks pass:
 
 ```bash
-# Run all unit and integration tests (15 tests)
+# Run all unit and integration tests
 cargo test
 
 # Check code formatting
@@ -45,8 +45,8 @@ cargo clippy --all-targets -- -D warnings
 ## 📐 Architecture Principles
 
 When contributing code, adhere to Kiwi's core engineering tenets:
-1. **Zero Terminal Hijacking**: Never enter alternate screen buffers (`smcup`/`rmcup`). Rendering must occur in-place via relative ANSI cursor overwrites.
-2. **Sub-4MB RSS Footprint**: Avoid heap allocations in hot loops. Reuse stack ring buffers (`[u8; 16384]`) and static upload slices.
+1. **Zero Terminal Hijacking**: Never enter alternate screen buffers (`smcup`/`rmcup`). Rendering must occur in-place via relative ANSI cursor overwrites and DEC Synchronized Output (`\x1b[?2026h`/`l`).
+2. **Low Memory Footprint**: Avoid unbounded heap allocations in hot loops. Reuse stack ring buffers (`[u8; 16384]`) and static upload slices.
 3. **Cooperative Scheduling**: Always check atomic yield flags (`PROBE_PENDING`) during saturation loops to prevent bulk traffic from starving latency probes.
 4. **Cross-Platform Parity**: Code must compile and run seamlessly on Linux (glibc & musl), macOS, and Windows.
 

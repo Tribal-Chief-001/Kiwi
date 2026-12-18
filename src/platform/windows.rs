@@ -28,6 +28,20 @@ pub fn is_wireless_interface(name: &str) -> bool {
         || lower.contains("wlan")
 }
 
+pub fn bind_socket_to_interface(
+    _socket: &socket2::Socket,
+    iface: &str,
+    _is_ipv6: bool,
+) -> std::io::Result<()> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        format!(
+            "Interface binding (-I {}) is not supported on Windows; omit -I to use OS routing",
+            iface
+        ),
+    ))
+}
+
 pub fn apply_socket_optimizations<S>(_socket: &S, _specified_iface: Option<&str>) {
     // Windows socket options if needed
 }

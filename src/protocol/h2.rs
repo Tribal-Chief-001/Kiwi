@@ -1,12 +1,13 @@
 use crate::metrics::EdgeTelemetry;
+use crate::protocol::stream::{SharedFd, TrackedStream};
 use crate::protocol::telemetry::parse_edge_telemetry;
-use crate::protocol::{PROBE_TIMEOUT, ProbePendingGuard};
+use crate::protocol::{PROBE_TIMEOUT, ProbePendingGuard, USER_AGENT};
 use bytes::Bytes;
 use h2::client::{Builder, SendRequest};
 use http::{Method, Request};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub const UPLOAD_BUFFER_SIZE: usize = 1048576; // 1 MB
 
@@ -30,11 +31,14 @@ pub struct H2Client {
     pub send_request: SendRequest<Bytes>,
     pub host: String,
     pub raw_fd: Option<i32>,
+    pub fd_slot: SharedFd,
 }
 
 impl H2Client {
     pub async fn new(stream: AnyStream, host: String) -> Result<Self, std::io::Error> {
         let raw_fd = stream.raw_fd();
+        let tracked = TrackedStream::new(stream);
+        let fd_slot = tracked.fd_slot();
 
         let mut builder = Builder::new();
         // Dynamic BDP window scaling: 1MB stream, 2MB connection window
@@ -42,7 +46,7 @@ impl H2Client {
         builder.initial_connection_window_size(2048 * 1024);
         builder.max_concurrent_streams(128);
 
-        let (send_request, connection) = builder.handshake(stream).await.map_err(|e| {
+        let (send_request, connection) = builder.handshake(tracked).await.map_err(|e| {
             std::io::Error::new(
                 std::io::ErrorKind::ConnectionAborted,
                 format!("H2 handshake failed: {:?}", e),
@@ -58,6 +62,7 @@ impl H2Client {
             send_request,
             host,
             raw_fd,
+            fd_slot,
         })
     }
 
@@ -88,8 +93,7 @@ impl H2Client {
         let request = Request::builder()
             .method(Method::GET)
             .uri(format!("https://{}{}", self.host, path))
-            .header("Host", &self.host)
-            .header("User-Agent", "kiwi/1.0.0")
+            .header("User-Agent", USER_AGENT)
             .header("Accept", "*/*")
             .body(())
             .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
@@ -168,8 +172,7 @@ impl H2Client {
             let request = Request::builder()
                 .method(Method::GET)
                 .uri(format!("https://{}{}", host, path))
-                .header("Host", &host)
-                .header("User-Agent", "kiwi/1.0.0")
+                .header("User-Agent", USER_AGENT)
                 .header("Accept", "*/*")
                 .body(())
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
@@ -247,7 +250,7 @@ impl H2Client {
         Ok(telemetry)
     }
 
-    /// Run a bulk upload stream posting pre-seeded static slices.
+    /// Run a bulk upload stream posting pre-seeded static slices with true async flow-control and server-ACK byte accounting.
     pub async fn run_upload_stream(
         send_request: SendRequest<Bytes>,
         host: String,
@@ -258,6 +261,7 @@ impl H2Client {
         let mut telemetry = None;
         let upload_chunk_slice = UPLOAD_BUFFER.clone();
         let chunk_size = 65536; // 64 KB sub-slice
+        let mut req_size: usize = 262_144; // Start 256 KB, ramp up to 2 MB on fast pipes
 
         while !stop_signal.load(Ordering::Relaxed) {
             let mut ready = match send_request.clone().ready().await {
@@ -265,12 +269,12 @@ impl H2Client {
                 Err(_) => break,
             };
 
+            let req_start = Instant::now();
             let path = crate::protocol::upload_path(&host);
             let request = Request::builder()
                 .method(Method::POST)
                 .uri(format!("https://{}{}", host, path))
-                .header("Host", &host)
-                .header("User-Agent", "kiwi/1.0.0")
+                .header("User-Agent", USER_AGENT)
                 .header("Content-Type", "application/octet-stream")
                 .body(())
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
@@ -280,58 +284,64 @@ impl H2Client {
                 Err(_) => break,
             };
 
-            let mut local_batch: u64 = 0;
-            let mut offset = 0;
+            let mut sent = 0usize;
 
-            // Stream upload chunks
-            while !stop_signal.load(Ordering::Relaxed)
-                && offset + chunk_size <= upload_chunk_slice.len()
-            {
-                // Reserve send capacity
-                send_stream.reserve_capacity(chunk_size);
-                match send_stream.capacity() {
-                    0 => {
-                        // Wait for flow control capacity
-                        tokio::task::yield_now().await;
-                    }
-                    cap => {
-                        let to_send = chunk_size.min(cap);
-                        let sub_slice = upload_chunk_slice.slice(offset..offset + to_send);
-                        if send_stream.send_data(sub_slice, false).is_err() {
-                            break;
-                        }
-                        offset += to_send;
-                        local_batch += to_send as u64;
+            // Stream upload chunks with true futures poll_capacity (no CPU busy-spin)
+            while !stop_signal.load(Ordering::Relaxed) && sent < req_size {
+                let buf_offset = sent % upload_chunk_slice.len();
+                let to_reserve = (req_size - sent)
+                    .min(upload_chunk_slice.len() - buf_offset)
+                    .min(chunk_size);
+                send_stream.reserve_capacity(to_reserve);
 
-                        if local_batch >= 65536 {
-                            total_counter.fetch_add(local_batch, Ordering::Relaxed);
-                            local_batch = 0;
-                        }
+                let cap = match send_stream.capacity() {
+                    0 => match std::future::poll_fn(|cx| send_stream.poll_capacity(cx)).await {
+                        Some(Ok(c)) if c > 0 => c,
+                        _ => break,
+                    },
+                    c => c,
+                };
 
-                        if probe_pending.load(Ordering::Relaxed) {
-                            if local_batch > 0 {
-                                total_counter.fetch_add(local_batch, Ordering::Relaxed);
-                                local_batch = 0;
-                            }
-                            tokio::task::yield_now().await;
-                        }
-                    }
+                let to_send = to_reserve.min(cap);
+                let sub_slice = upload_chunk_slice.slice(buf_offset..buf_offset + to_send);
+                let is_last = sent + to_send >= req_size;
+                if send_stream.send_data(sub_slice, is_last).is_err() {
+                    break;
+                }
+                sent += to_send;
+
+                if probe_pending.load(Ordering::Relaxed) {
+                    tokio::task::yield_now().await;
                 }
             }
 
-            let _ = send_stream.send_data(Bytes::new(), true);
-
-            if local_batch > 0 {
-                total_counter.fetch_add(local_batch, Ordering::Relaxed);
+            if sent < req_size {
+                send_stream.send_reset(h2::Reason::CANCEL);
+                break;
             }
 
             if let Ok(response) = response_fut.await {
-                if response.status() == http::StatusCode::TOO_MANY_REQUESTS {
-                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                let status = response.status();
+                if status == http::StatusCode::TOO_MANY_REQUESTS {
+                    req_size = (req_size / 2).max(65_536);
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                } else if status.is_success() {
+                    total_counter.fetch_add(req_size as u64, Ordering::Relaxed);
+                    if telemetry.is_none() {
+                        telemetry = Some(parse_edge_telemetry(response.headers()));
+                    }
+                    if req_start.elapsed() < Duration::from_millis(250) {
+                        req_size = (req_size * 2).min(2_097_152);
+                    }
+                } else {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
                 }
-                if telemetry.is_none() && response.status().is_success() {
-                    telemetry = Some(parse_edge_telemetry(response.headers()));
+                let mut body = response.into_body();
+                while let Some(Ok(chunk)) = body.data().await {
+                    let _ = body.flow_control().release_capacity(chunk.len());
                 }
+            } else {
+                break;
             }
         }
 

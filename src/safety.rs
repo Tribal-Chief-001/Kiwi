@@ -2,17 +2,22 @@ use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static TERMINAL_RESTORED: AtomicBool = AtomicBool::new(false);
+static CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
 
 /// Restore terminal attributes, ensure cursor is visible, and clear synchronized output state.
+/// No-op if the cursor was never hidden (e.g. `--plain`, `--json`, `--prometheus`, or early startup errors).
 pub fn restore_terminal() {
+    if !CURSOR_HIDDEN.swap(false, Ordering::SeqCst) {
+        return;
+    }
     if TERMINAL_RESTORED.swap(true, Ordering::SeqCst) {
         return;
     }
     let mut stdout = std::io::stdout().lock();
-    // \x1b[?2025l : disable synchronized output
+    // \x1b[?2026l : disable DEC synchronized output
     // \x1b[?25h   : show cursor
     // \x1b[0m     : reset formatting
-    let _ = stdout.write_all(b"\x1b[?2025l\x1b[?25h\x1b[0m\n");
+    let _ = stdout.write_all(b"\x1b[?2026l\x1b[?25h\x1b[0m\n");
     let _ = stdout.flush();
 }
 
@@ -21,6 +26,7 @@ pub fn hide_cursor() {
     let mut stdout = std::io::stdout().lock();
     let _ = stdout.write_all(b"\x1b[?25l");
     let _ = stdout.flush();
+    CURSOR_HIDDEN.store(true, Ordering::SeqCst);
     TERMINAL_RESTORED.store(false, Ordering::SeqCst);
 }
 

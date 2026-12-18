@@ -9,14 +9,14 @@ use crate::metrics::{
     BenchmarkReport, BufferbloatGrade, EdgeTelemetry, LatencyStats, ResourceProfile,
 };
 use crate::ui::art::{
-    BRIGHT_WHITE, CYBER_CYAN, DIM_GRAY, ELECTRIC_AMBER, KIWI_EMERALD, NEON_MAGENTA, box_bot,
-    box_row, box_sep, box_top, color_bold, color_fg, pad_to_width,
+    BRIGHT_WHITE, CYBER_CYAN, DIM_GRAY, ELECTRIC_AMBER, KIWI_EMERALD, NEON_MAGENTA, SOFT_MINT,
+    box_bot, box_row, box_sep, box_top, color_bold, color_fg, gradient_text, pad_to_width,
 };
-use crate::ui::braille::{
-    calculate_gauge_scale, render_colored_tachometer, render_phosphor_canvas,
-};
+use crate::ui::braille::{calculate_gauge_scale, render_phosphor_canvas, render_sleek_gauge};
 use crate::ui::layout::{LayoutMode, TerminalLayout};
 use std::io::Write;
+
+const SPINNER_FRAMES: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TestPhase {
@@ -43,6 +43,7 @@ pub struct LiveUiState {
     pub live_loaded_ping_ms: Option<f64>,
     pub edge_telemetry: EdgeTelemetry,
     pub protocol_desc: String,
+    pub frame_tick: usize,
 }
 
 pub struct TerminalRenderer {
@@ -63,39 +64,37 @@ impl TerminalRenderer {
         }
     }
 
-    /// Render a single frame of the live transient UI in-place
+    /// Render a single frame of the avant-garde live transient UI in-place
     pub fn render_frame(&mut self, state: &LiveUiState) {
         if self.plain_mode {
-            // In plain/headless mode, no in-place overwrites
             return;
         }
 
         let layout = TerminalLayout::current(self.low_bandwidth);
         let mut buffer = String::with_capacity(2048);
         let mut line_count = 0;
+        let spin = SPINNER_FRAMES[state.frame_tick % SPINNER_FRAMES.len()];
 
         match layout.mode {
             LayoutMode::Full => {
                 let term_cols = layout.cols as usize;
                 let width = term_cols.clamp(74, 82);
 
-                // Line 1: Header Top Border
+                // Line 1: Header Top Border with Phase Stepper
                 let brand = format!(
-                    "🥝 {}  {}",
+                    "🥝 {}  {}  {}",
                     color_bold("KIWI", KIWI_EMERALD),
-                    color_fg(
-                        &format!(
-                            "꘡ EDGE NETWORK INTELLIGENCE [v{}]",
-                            env!("CARGO_PKG_VERSION")
-                        ),
-                        CYBER_CYAN
-                    )
+                    gradient_text(
+                        &format!("NETWORK ENGINE [v{}]", env!("CARGO_PKG_VERSION")),
+                        &[(0.0, CYBER_CYAN), (1.0, KIWI_EMERALD)]
+                    ),
+                    color_fg(spin, KIWI_EMERALD)
                 );
                 buffer.push_str(&box_top(&brand, width));
                 buffer.push('\n');
                 line_count += 1;
 
-                // Line 2: Route & Proto
+                // Line 2: Route Topology & Actual Transport Protocol
                 let client_desc = if !state.edge_telemetry.client_ip.is_empty() {
                     let asn = state
                         .edge_telemetry
@@ -104,69 +103,58 @@ impl TerminalRenderer {
                         .unwrap_or_default();
                     format!("{} {}", asn, state.edge_telemetry.city)
                 } else {
-                    "Client Route".to_string()
+                    "Local Endpoint".to_string()
                 };
                 let edge_desc = if !state.edge_telemetry.colo.is_empty() {
-                    format!("{} Edge", state.edge_telemetry.colo)
+                    format!("{} Anycast", state.edge_telemetry.colo)
                 } else {
-                    "Cloudflare Anycast".to_string()
+                    "Direct Target".to_string()
                 };
-                let proto_clean = {
-                    let p = &state.protocol_desc;
-                    let is_v6 = p.contains("IPv6") || p.contains("v6");
-                    let proto_name = if p.contains("h2") { "h2" } else { "http/1.1" };
-                    let family = if is_v6 { "IPv6" } else { "IPv4" };
-                    format!("{} · {} · TLS 1.3", family, proto_name)
-                };
+                let proto_clean = compact_proto_label(&state.protocol_desc);
                 let route_str = format!(
                     "{} {} ──► {} │ {}",
                     color_fg("ROUTE:", DIM_GRAY),
                     color_bold(client_desc.trim(), BRIGHT_WHITE),
                     color_bold(&edge_desc, KIWI_EMERALD),
-                    color_fg(&proto_clean, DIM_GRAY),
+                    color_fg(&proto_clean, SOFT_MINT),
                 );
                 buffer.push_str(&box_row(&route_str, width));
                 buffer.push('\n');
                 line_count += 1;
 
-                // Line 3: Separator
+                // Line 3: Phase Stepper Timeline
+                let stepper = render_phase_stepper(state.phase, layout.is_ssh);
+                buffer.push_str(&box_row(&stepper, width));
+                buffer.push('\n');
+                line_count += 1;
+
+                // Line 4: Separator
                 buffer.push_str(&box_sep(width));
                 buffer.push('\n');
                 line_count += 1;
 
-                // Line 4: Section Title & Direction Pulse
-                let (phase_title, phase_color) = match state.phase {
-                    TestPhase::Warmup => ("CONNECTING & WARMING UP...", CYBER_CYAN),
-                    TestPhase::IdleLatency => {
-                        ("MEASURING BASELINE IDLE LATENCY...", ELECTRIC_AMBER)
-                    }
-                    TestPhase::Download => ("SATURATED DOWNLOAD THROUGHPUT", CYBER_CYAN),
-                    TestPhase::Upload => ("SATURATED UPLOAD THROUGHPUT", NEON_MAGENTA),
+                // Line 5: Active Phase Title
+                let (phase_title, phase_color, dir_symbol) = match state.phase {
+                    TestPhase::Warmup => ("CONNECTING & HANDSHAKING...", CYBER_CYAN, "◎"),
+                    TestPhase::IdleLatency => ("BASELINE UNLOADED LATENCY", ELECTRIC_AMBER, "◎"),
+                    TestPhase::Download => ("SATURATED DOWNLOAD VELOCITY", CYBER_CYAN, "↓"),
+                    TestPhase::Upload => ("SATURATED UPLOAD VELOCITY", NEON_MAGENTA, "↑"),
                     TestPhase::Bidirectional => {
-                        ("FULL-DUPLEX SIMULTANEOUS SATURATION", KIWI_EMERALD)
+                        ("FULL-DUPLEX SIMULTANEOUS SATURATION", KIWI_EMERALD, "⇅")
                     }
-                    TestPhase::AuditIsp => ("ISP ROUTING NEUTRALITY AUDIT", ELECTRIC_AMBER),
-                    TestPhase::Complete => ("BENCHMARK FINALIZING...", KIWI_EMERALD),
-                };
-                let fps_str = if layout.is_ssh { "10 FPS" } else { "20 FPS" };
-                let dir_symbol = match state.phase {
-                    TestPhase::Download => "▲",
-                    TestPhase::Upload => "▼",
-                    TestPhase::Bidirectional => "▲▼",
-                    TestPhase::AuditIsp => "⚖",
-                    _ => "⚡",
+                    TestPhase::AuditIsp => ("ISP ROUTING NEUTRALITY AUDIT", ELECTRIC_AMBER, "◇"),
+                    TestPhase::Complete => ("BENCHMARK COMPLETE", KIWI_EMERALD, "◆"),
                 };
                 let title_line = format!(
-                    "{} {}  {}",
+                    "{} {}",
                     color_bold(dir_symbol, phase_color),
                     color_bold(phase_title, BRIGHT_WHITE),
-                    color_fg(&format!("({} LIVE)", fps_str), DIM_GRAY),
                 );
                 buffer.push_str(&box_row(&title_line, width));
                 buffer.push('\n');
                 line_count += 1;
 
-                // Line 5 & 6: Speed + Phosphor Oscilloscope Waveform
+                // Line 6 & 7: Velocity Metric + Phosphor Braille Oscilloscope
                 let braille_width = 28.min(width.saturating_sub(44));
                 let (top_wave, bot_wave) =
                     render_phosphor_canvas(&state.throughput_history, braille_width);
@@ -181,11 +169,11 @@ impl TerminalRenderer {
                     format!(
                         "{} {}",
                         color_bold(&format!("{:>6.1} Mbps", state.current_mbps), phase_color),
-                        color_fg(&format!("(Peak: {:>5.1})", state.peak_mbps), DIM_GRAY),
+                        color_fg(&format!("(Peak {:>5.1})", state.peak_mbps), DIM_GRAY),
                     )
                 };
                 let transferred_mb = state.total_bytes as f64 / (1024.0 * 1024.0);
-                let transferred_str = format!("Transferred: {:>5.1} MB", transferred_mb);
+                let transferred_str = format!("Payload: {:>5.1} MB", transferred_mb);
 
                 let inner_width = width.saturating_sub(4);
                 let left_col_width = inner_width.saturating_sub(braille_width + 2);
@@ -193,19 +181,31 @@ impl TerminalRenderer {
                 let left_row_2 =
                     pad_to_width(&color_fg(&transferred_str, DIM_GRAY), left_col_width);
 
-                let wave_row_1 = format!("{}  {}", left_row_1, top_wave);
-                buffer.push_str(&box_row(&wave_row_1, width));
+                buffer.push_str(&box_row(&format!("{}  {}", left_row_1, top_wave), width));
                 buffer.push('\n');
                 line_count += 1;
 
-                let wave_row_2 = format!("{}  {}", left_row_2, bot_wave);
-                buffer.push_str(&box_row(&wave_row_2, width));
+                buffer.push_str(&box_row(&format!("{}  {}", left_row_2, bot_wave), width));
                 buffer.push('\n');
                 line_count += 1;
 
-                // Line 7: Dynamic Tachometer Gauge
+                // Line 8: Sub-Character Fractional Tachometer Gauge
                 let scale = calculate_gauge_scale(state.peak_mbps.max(state.current_mbps));
-                let gauge_bar = render_colored_tachometer(state.current_mbps, scale, 34);
+                let gauge_stops = match state.phase {
+                    TestPhase::Upload => [
+                        (0.0, crate::ui::art::DEEP_VIOLET),
+                        (0.5, NEON_MAGENTA),
+                        (0.85, ELECTRIC_AMBER),
+                        (1.0, BRIGHT_WHITE),
+                    ],
+                    _ => [
+                        (0.0, CYBER_CYAN),
+                        (0.5, KIWI_EMERALD),
+                        (0.85, ELECTRIC_AMBER),
+                        (1.0, NEON_MAGENTA),
+                    ],
+                };
+                let gauge_bar = render_sleek_gauge(state.current_mbps, scale, 34, &gauge_stops);
                 let tacho_line = format!(
                     "{} {}  {:.1} / {:.0} Mbps",
                     color_fg("GAUGE:", DIM_GRAY),
@@ -217,12 +217,12 @@ impl TerminalRenderer {
                 buffer.push('\n');
                 line_count += 1;
 
-                // Line 8: Separator
+                // Line 9: Separator
                 buffer.push_str(&box_sep(width));
                 buffer.push('\n');
                 line_count += 1;
 
-                // Line 9: Baseline Idle Ping
+                // Line 10: Baseline Idle Latency
                 let idle_desc = match &state.idle_stats {
                     Some(s) => format!(
                         "{} (Jitter: ±{:.1} ms · Loss: {:.1}%)",
@@ -232,16 +232,18 @@ impl TerminalRenderer {
                     ),
                     None => color_fg("Probing active...", DIM_GRAY),
                 };
-                let idle_line = format!(
-                    "{}  {}",
-                    color_fg("Baseline (Idle) Ping  ·", DIM_GRAY),
-                    idle_desc
-                );
-                buffer.push_str(&box_row(&idle_line, width));
+                buffer.push_str(&box_row(
+                    &format!(
+                        "{}  {}",
+                        color_fg("Baseline (Idle) Ping  ·", DIM_GRAY),
+                        idle_desc
+                    ),
+                    width,
+                ));
                 buffer.push('\n');
                 line_count += 1;
 
-                // Line 10: Working (Loaded) Ping
+                // Line 11 & 12: Working Latency & Responsiveness
                 let (loaded_desc, grade_desc) = match (state.live_loaded_ping_ms, &state.idle_stats)
                 {
                     (Some(loaded), Some(idle)) => {
@@ -266,42 +268,54 @@ impl TerminalRenderer {
                         color_fg("Computing...", DIM_GRAY),
                     ),
                 };
-                let loaded_line = format!(
-                    "{}  {}",
-                    color_fg("Working (Loaded) Ping ·", DIM_GRAY),
-                    loaded_desc
-                );
-                buffer.push_str(&box_row(&loaded_line, width));
+                buffer.push_str(&box_row(
+                    &format!(
+                        "{}  {}",
+                        color_fg("Working (Loaded) Ping ·", DIM_GRAY),
+                        loaded_desc
+                    ),
+                    width,
+                ));
                 buffer.push('\n');
                 line_count += 1;
 
-                // Line 11: Responsiveness Score
-                let resp_line = format!(
-                    "{}  {}",
-                    color_fg("Responsiveness Score  ·", DIM_GRAY),
-                    grade_desc
-                );
-                buffer.push_str(&box_row(&resp_line, width));
+                buffer.push_str(&box_row(
+                    &format!(
+                        "{}  {}",
+                        color_fg("Responsiveness Score  ·", DIM_GRAY),
+                        grade_desc
+                    ),
+                    width,
+                ));
                 buffer.push('\n');
                 line_count += 1;
 
-                // Line 12: Separator
+                // Line 13: Separator
                 buffer.push_str(&box_sep(width));
                 buffer.push('\n');
                 line_count += 1;
 
-                // Line 13: Footer Telemetry
+                // Line 14: Live Kernel TCP / Edge Telemetry Footer
                 let rss_mb = ResourceProfile::current_rss_mb();
-                let cwnd_val = state.edge_telemetry.cf_l4_cwnd.unwrap_or(0);
+                let cwnd_text = if let Some(ktcp) = state.edge_telemetry.kernel_tcp {
+                    format!(
+                        "Kernel cwnd: {} (rtt {:.1}ms)",
+                        ktcp.snd_cwnd,
+                        ktcp.rtt_us as f64 / 1000.0
+                    )
+                } else {
+                    let cwnd_val = state.edge_telemetry.cf_l4_cwnd.unwrap_or(0);
+                    format!("Edge cwnd: {}", cwnd_val)
+                };
                 let footer_line = format!(
-                    "Streams: {} Multiplexed │ Edge cwnd: {} │ RSS: {:.1} MB │ Elapsed: {:.1}s",
-                    state.active_streams, cwnd_val, rss_mb, state.elapsed_secs
+                    "Streams: {} │ {} │ Peak RSS: {:.1} MB │ {:.1}s",
+                    state.active_streams, cwnd_text, rss_mb, state.elapsed_secs
                 );
                 buffer.push_str(&box_row(&color_fg(&footer_line, DIM_GRAY), width));
                 buffer.push('\n');
                 line_count += 1;
 
-                // Line 14: Box Bottom
+                // Line 15: Box Bottom
                 buffer.push_str(&box_bot(width));
                 buffer.push('\n');
                 line_count += 1;
@@ -313,12 +327,12 @@ impl TerminalRenderer {
                     TestPhase::IdleLatency => "Idle Ping",
                     TestPhase::Download => "Download",
                     TestPhase::Upload => "Upload",
-                    TestPhase::Bidirectional => "Simultaneous",
+                    TestPhase::Bidirectional => "Full-Duplex",
                     TestPhase::AuditIsp => "ISP Audit",
                     TestPhase::Complete => "Done",
                 };
 
-                let brand = format!("🥝 KIWI [{}]", phase_name);
+                let brand = format!("🥝 KIWI [{}] {}", phase_name, spin);
                 buffer.push_str(&box_top(&brand, width));
                 buffer.push('\n');
                 line_count += 1;
@@ -345,10 +359,17 @@ impl TerminalRenderer {
 
                 let scale = calculate_gauge_scale(state.peak_mbps.max(state.current_mbps));
                 let gauge_width = width.saturating_sub(24).min(30);
-                let gauge_bar = render_colored_tachometer(state.current_mbps, scale, gauge_width);
-                let gauge_line =
-                    format!("{} {:.1}/{:.0} Mbps", gauge_bar, state.current_mbps, scale);
-                buffer.push_str(&box_row(&gauge_line, width));
+                let stops = [
+                    (0.0, CYBER_CYAN),
+                    (0.5, KIWI_EMERALD),
+                    (0.85, ELECTRIC_AMBER),
+                    (1.0, NEON_MAGENTA),
+                ];
+                let gauge_bar = render_sleek_gauge(state.current_mbps, scale, gauge_width, &stops);
+                buffer.push_str(&box_row(
+                    &format!("{} {:.1}/{:.0} Mbps", gauge_bar, state.current_mbps, scale),
+                    width,
+                ));
                 buffer.push('\n');
                 line_count += 1;
 
@@ -375,23 +396,29 @@ impl TerminalRenderer {
             }
             LayoutMode::UltraDense => {
                 let p_str = match state.phase {
-                    TestPhase::Download => format!("Down: {:.1}M", state.current_mbps),
-                    TestPhase::Upload => format!("Up: {:.1}M", state.current_mbps),
+                    TestPhase::Download => format!("↓ {:.1}M", state.current_mbps),
+                    TestPhase::Upload => format!("↑ {:.1}M", state.current_mbps),
                     TestPhase::Bidirectional => {
                         format!("↓{:.1}M ↑{:.1}M", state.down_mbps, state.up_mbps)
                     }
-                    TestPhase::AuditIsp => format!("Audit: {:.1}M", state.current_mbps),
-                    TestPhase::IdleLatency => "Ping".to_string(),
+                    TestPhase::AuditIsp => format!("◇ {:.1}M", state.current_mbps),
+                    TestPhase::IdleLatency => "◎ Ping".to_string(),
                     _ => "Init".to_string(),
                 };
                 let ping = state.live_loaded_ping_ms.unwrap_or(0.0);
                 let term_cols = layout.cols as usize;
 
                 let line = if term_cols < 46 {
-                    format!("🥝 {} · {:.0}ms", color_bold(&p_str, KIWI_EMERALD), ping)
+                    format!(
+                        "{} {} · {:.0}ms",
+                        color_fg(spin, KIWI_EMERALD),
+                        color_bold(&p_str, KIWI_EMERALD),
+                        ping
+                    )
                 } else {
                     format!(
-                        "🥝 [{}] [Ping: {}] [Streams: {}]",
+                        "{} [{}] [Ping: {}] [Streams: {}]",
+                        color_fg(spin, KIWI_EMERALD),
                         color_bold(&p_str, KIWI_EMERALD),
                         color_bold(&format!("{:.1}ms", ping), CYBER_CYAN),
                         state.active_streams
@@ -407,34 +434,38 @@ impl TerminalRenderer {
         self.apply_buffer(&buffer, line_count);
     }
 
-    /// Rewind cursor in-place and output buffer
+    /// Rewind cursor in-place and output buffer with DEC Synchronized Output (?2026h/?2026l)
     fn apply_buffer(&mut self, buffer: &str, line_count: usize) {
         let mut stdout = std::io::stdout().lock();
 
-        // If we rendered lines previously, move cursor up
         if self.last_rendered_lines > 0 {
-            let _ = write!(stdout, "\x1b[?2025h\x1b[{}A\r", self.last_rendered_lines);
+            let _ = write!(stdout, "\x1b[?2026h\x1b[{}A\r", self.last_rendered_lines);
         } else {
-            let _ = write!(stdout, "\x1b[?2025h");
+            let _ = write!(stdout, "\x1b[?2026h");
         }
 
-        // Write each line prefixed with clear-line \x1b[2K
         for line in buffer.lines() {
             let _ = writeln!(stdout, "\x1b[2K{}", line);
         }
 
-        // \x1b[J: clear any leftover trailing lines, \x1b[?2025l: end synchronized update
-        let _ = write!(stdout, "\x1b[J\x1b[?2025l");
+        let _ = write!(stdout, "\x1b[J\x1b[?2026l");
         let _ = stdout.flush();
 
         self.last_rendered_lines = line_count;
     }
 
-    /// Clear the live HUD and print the permanent Bento-box receipt
+    /// Clear the live HUD and print the permanent Bento-box (or zero-ANSI `--plain`) receipt
     pub fn finish_and_print_receipt(&mut self, report: &BenchmarkReport) {
-        if !self.plain_mode && self.last_rendered_lines > 0 {
+        if self.plain_mode {
+            let receipt = bento::render_plain_receipt(report);
             let mut stdout = std::io::stdout().lock();
-            // Move up to the first transient line and erase everything down to the end of screen
+            let _ = writeln!(stdout, "{}", receipt);
+            let _ = stdout.flush();
+            return;
+        }
+
+        if self.last_rendered_lines > 0 {
+            let mut stdout = std::io::stdout().lock();
             let _ = write!(stdout, "\x1b[{}A\r\x1b[J", self.last_rendered_lines);
             let _ = stdout.flush();
             self.last_rendered_lines = 0;
@@ -448,4 +479,58 @@ impl TerminalRenderer {
         let _ = writeln!(stdout, "{}", receipt);
         let _ = stdout.flush();
     }
+}
+
+fn compact_proto_label(proto_desc: &str) -> String {
+    let is_v6 = proto_desc.contains("IPv6") || proto_desc.contains("v6");
+    let family = if is_v6 { "IPv6" } else { "IPv4" };
+    if proto_desc.contains("HTTP/3") || proto_desc.contains("QUIC") {
+        format!("{} · HTTP/3 QUIC", family)
+    } else if proto_desc.contains("Plain") {
+        format!("{} · HTTP/1.1 Plain", family)
+    } else if proto_desc.contains("h2") {
+        format!("{} · h2 · TLS 1.3", family)
+    } else {
+        format!("{} · http/1.1 · TLS 1.3", family)
+    }
+}
+
+fn render_phase_stepper(phase: TestPhase, is_ssh: bool) -> String {
+    let fps_badge = color_fg(if is_ssh { "10 FPS" } else { "20 FPS" }, DIM_GRAY);
+    let step = |label: &str, active: bool, done: bool| -> String {
+        if active {
+            color_bold(&format!("◉ {}", label), KIWI_EMERALD)
+        } else if done {
+            color_fg(&format!("● {}", label), CYBER_CYAN)
+        } else {
+            color_fg(&format!("○ {}", label), DIM_GRAY)
+        }
+    };
+    let conn = color_fg(" ── ", (55, 65, 81));
+    let (idle_a, idle_d) = (
+        phase == TestPhase::IdleLatency,
+        !matches!(phase, TestPhase::Warmup | TestPhase::IdleLatency),
+    );
+    let (down_a, down_d) = (
+        matches!(phase, TestPhase::Download | TestPhase::Bidirectional),
+        matches!(
+            phase,
+            TestPhase::Upload | TestPhase::AuditIsp | TestPhase::Complete
+        ),
+    );
+    let (up_a, up_d) = (
+        matches!(phase, TestPhase::Upload | TestPhase::Bidirectional),
+        matches!(phase, TestPhase::AuditIsp | TestPhase::Complete),
+    );
+
+    format!(
+        "{}{}{}{}{}{}   [{}]",
+        step("IDLE", idle_a, idle_d),
+        conn,
+        step("DOWN", down_a, down_d),
+        conn,
+        step("UP", up_a, up_d),
+        "",
+        fps_badge
+    )
 }

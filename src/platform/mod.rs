@@ -33,6 +33,19 @@ pub mod generic {
             || lower.contains("wlan")
     }
     pub fn apply_socket_optimizations<S>(_socket: &S, _specified_iface: Option<&str>) {}
+    pub fn bind_socket_to_interface(
+        _socket: &socket2::Socket,
+        iface: &str,
+        _is_ipv6: bool,
+    ) -> std::io::Result<()> {
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            format!(
+                "Interface binding (-I {}) is not supported on this platform",
+                iface
+            ),
+        ))
+    }
     pub fn read_tcp_info(_fd: i32) -> Option<crate::metrics::KernelTcpInfo> {
         None
     }
@@ -61,9 +74,16 @@ pub fn is_virtual_interface(name: &str) -> bool {
         "p2p",
         "awdl",
         "llw",
+        "cloudflarewarp",
+        "warp",
+        "nordlynx",
+        "mullvad",
+        "zt",
+        "ppp",
     ];
     let lower = name.to_lowercase();
-    prefixes.iter().any(|prefix| lower.starts_with(prefix))
+    lower == "lo"
+        || prefixes.iter().any(|prefix| lower.starts_with(prefix))
         || lower.contains("virtual")
         || lower.contains("loopback")
         || lower.contains("vethernet")

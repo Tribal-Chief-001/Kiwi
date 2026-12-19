@@ -1,0 +1,97 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 496" width="100%" height="100%" role="img" aria-label="Sample Kiwi Network Receipt SVG export">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#050811"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="downGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00d9f5"/>
+      <stop offset="100%" stop-color="#00f5a0"/>
+    </linearGradient>
+    <linearGradient id="upGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#7928ca"/>
+      <stop offset="100%" stop-color="#f72585"/>
+    </linearGradient>
+    <radialGradient id="glowCyan" cx="20%" cy="15%" r="45%">
+      <stop offset="0%" stop-color="#00d9f5" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#00d9f5" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowMagenta" cx="85%" cy="80%" r="45%">
+      <stop offset="0%" stop-color="#f72585" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#f72585" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dotGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.9" fill="#334155" fill-opacity="0.45"/>
+    </pattern>
+  </defs>
+
+  <!-- Ambient Obsidian-Glass Canvas -->
+  <rect width="800" height="496" rx="16" fill="url(#bgGrad)" stroke="#1e293b" stroke-width="1.5"/>
+  <rect width="800" height="496" rx="16" fill="url(#dotGrid)"/>
+  <rect width="800" height="496" rx="16" fill="url(#glowCyan)"/>
+  <rect width="800" height="496" rx="16" fill="url(#glowMagenta)"/>
+
+  <!-- Header Section -->
+  <g transform="translate(40, 44)">
+    <text x="0" y="0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="21" font-weight="800" fill="#00f5a0">KIWI NETWORK RECEIPT</text>
+    <rect x="268" y="-17" width="60" height="22" rx="5" fill="#064e3b" stroke="#10b981" stroke-opacity="0.35"/>
+    <text x="298" y="-2" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700" fill="#34d399" text-anchor="middle">v1.2.0</text>
+    <text x="720" y="-2" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#94a3b8" text-anchor="end">Sequential Saturated Run · speed.cloudflare.com</text>
+  </g>
+
+  <line x1="40" y1="64" x2="760" y2="64" stroke="#1e293b" stroke-width="1"/>
+
+  <!-- Grid Row 1: Bandwidth Speed Cards with Real Sparklines -->
+  <g transform="translate(40, 84)">
+    <rect width="345" height="142" rx="12" fill="#0f172a" fill-opacity="0.86" stroke="#1e293b" stroke-width="1"/>
+    <text x="20" y="27" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" fill="#00d9f5" letter-spacing="1.2">↓ DOWNLOAD VELOCITY</text>
+    <text x="20" y="76" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="34" font-weight="800" fill="url(#downGrad)">542.8<tspan font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="600" fill="#94a3b8" dx="6">Mbps</tspan></text>
+    <path d="M 200.0 78.0 L 210.4 71.2 L 220.8 64.5 L 231.2 59.8 L 241.7 56.4 L 252.1 58.1 L 262.5 55.2 L 272.9 54.0 L 283.3 55.8 L 293.8 53.5 L 304.2 52.0 L 314.6 54.3 L 325.0 53.6 L 325.0 84.0 L 200.0 84.0 Z" fill="#00f5a0" fill-opacity="0.14"/>
+    <path d="M 200.0 78.0 L 210.4 71.2 L 220.8 64.5 L 231.2 59.8 L 241.7 56.4 L 252.1 58.1 L 262.5 55.2 L 272.9 54.0 L 283.3 55.8 L 293.8 53.5 L 304.2 52.0 L 314.6 54.3 L 325.0 53.6" fill="none" stroke="url(#downGrad)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <rect x="20" y="102" width="305" height="6" rx="3" fill="#1e293b"/>
+    <rect x="20" y="102" width="294.9" height="6" rx="3" fill="url(#downGrad)"/>
+    <text x="20" y="126" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#94a3b8">Peak: 561.4 Mbps · Total: 339.2 MB</text>
+
+    <g transform="translate(375, 0)">
+      <rect width="345" height="142" rx="12" fill="#0f172a" fill-opacity="0.86" stroke="#1e293b" stroke-width="1"/>
+      <text x="20" y="27" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" fill="#f72585" letter-spacing="1.2">↑ UPLOAD VELOCITY</text>
+      <text x="20" y="76" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="34" font-weight="800" fill="url(#upGrad)">142.1<tspan font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="14" font-weight="600" fill="#94a3b8" dx="6">Mbps</tspan></text>
+      <path d="M 200.0 79.5 L 210.4 73.0 L 220.8 66.8 L 231.2 61.5 L 241.7 59.2 L 252.1 56.0 L 262.5 57.6 L 272.9 54.8 L 283.3 53.2 L 293.8 55.0 L 304.2 52.0 L 314.6 54.6 L 325.0 54.1 L 325.0 84.0 L 200.0 84.0 Z" fill="#f72585" fill-opacity="0.14"/>
+      <path d="M 200.0 79.5 L 210.4 73.0 L 220.8 66.8 L 231.2 61.5 L 241.7 59.2 L 252.1 56.0 L 262.5 57.6 L 272.9 54.8 L 283.3 53.2 L 293.8 55.0 L 304.2 52.0 L 314.6 54.6 L 325.0 54.1" fill="none" stroke="url(#upGrad)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      <rect x="20" y="102" width="305" height="6" rx="3" fill="#1e293b"/>
+      <rect x="20" y="102" width="291.7" height="6" rx="3" fill="url(#upGrad)"/>
+      <text x="20" y="126" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" fill="#94a3b8">Peak: 148.6 Mbps · Total: 88.8 MB</text>
+    </g>
+  </g>
+
+  <!-- Grid Row 2: Latency & Bufferbloat Responsiveness -->
+  <g transform="translate(40, 244)">
+    <rect width="345" height="122" rx="12" fill="#0f172a" fill-opacity="0.86" stroke="#1e293b" stroke-width="1"/>
+    <text x="20" y="27" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" fill="#ffb703" letter-spacing="1.2">◎ LATENCY DYNAMICS</text>
+
+    <text x="20" y="60" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" fill="#94a3b8">Idle Ping:</text>
+    <text x="115" y="60" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="700" fill="#fbbf24">28.4 ms<tspan font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="400" fill="#64748b" dx="8">(±0.8 ms)</tspan></text>
+
+    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" fill="#94a3b8">Loaded Ping:</text>
+    <text x="115" y="92" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="700" fill="#38bdf8">36.2 ms<tspan font-size="11" font-weight="700" fill="#10b981" dx="8">+7.8 ms</tspan></text>
+
+    <g transform="translate(375, 0)">
+      <rect width="345" height="122" rx="12" fill="#0f172a" fill-opacity="0.86" stroke="#1e293b" stroke-width="1"/>
+      <text x="20" y="27" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="700" fill="#00f5a0" letter-spacing="1.2">◆ BUFFERBLOAT RESPONSIVENESS</text>
+
+      <text x="20" y="75" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="30" font-weight="800" fill="#00f5a0">1657<tspan font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="13" font-weight="600" fill="#94a3b8" dx="6">RPM</tspan></text>
+
+      <rect x="205" y="45" width="120" height="32" rx="6" fill="#064e3b"/>
+      <text x="265" y="66" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="15" font-weight="800" fill="#10b981" text-anchor="middle">GRADE A+</text>
+      <text x="20" y="104" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="11" font-weight="600" fill="#10b981">ULTRA RESPONSIVE · ESPORTS GRADE</text>
+    </g>
+  </g>
+
+  <!-- Topology & Kernel Footer -->
+  <g transform="translate(40, 386)">
+    <rect width="720" height="78" rx="10" fill="#0f172a" fill-opacity="0.86" stroke="#1e293b" stroke-width="1"/>
+    <text x="20" y="28" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" fill="#94a3b8">Client: <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-weight="700" fill="#f1f5f9">203.0.113.42</tspan> (Frankfurt, DE)</text>
+    <text x="20" y="52" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif" font-size="12" fill="#94a3b8">Edge: <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-weight="700" fill="#00f5a0">FRA Anycast Fleet</tspan> · Interface: <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" fill="#f1f5f9">eth0</tspan> (Ethernet) · cwnd: 45 (28.1ms)</text>
+    <text x="700" y="28" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" fill="#64748b" text-anchor="end">Connect: 84.2ms · Peak RSS: 7.4MB</text>
+  </g>
+</svg>

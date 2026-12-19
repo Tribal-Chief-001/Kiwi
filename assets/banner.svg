@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 220" width="100%" height="100%" role="img" aria-label="Kiwi: Zero-Hijack CLI Network Intelligence &amp; Speedtest Engine">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#050811"/>
+      <stop offset="55%" stop-color="#0b1220"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="titleGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#00d9f5"/>
+      <stop offset="55%" stop-color="#00f5a0"/>
+      <stop offset="100%" stop-color="#a3e635"/>
+    </linearGradient>
+    <linearGradient id="rindGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8b5a2b"/>
+      <stop offset="100%" stop-color="#5c3a1a"/>
+    </linearGradient>
+    <radialGradient id="fleshGrad" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ecfccb"/>
+      <stop offset="28%" stop-color="#d9f99d"/>
+      <stop offset="56%" stop-color="#4ade80"/>
+      <stop offset="100%" stop-color="#10b981"/>
+    </radialGradient>
+    <radialGradient id="glowCyan" cx="18%" cy="32%" r="48%">
+      <stop offset="0%" stop-color="#00d9f5" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#00d9f5" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowGreen" cx="30%" cy="70%" r="40%">
+      <stop offset="0%" stop-color="#00f5a0" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#00f5a0" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowMagenta" cx="92%" cy="22%" r="42%">
+      <stop offset="0%" stop-color="#f72585" stop-opacity="0.13"/>
+      <stop offset="100%" stop-color="#f72585" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.9" fill="#334155" fill-opacity="0.45"/>
+    </pattern>
+  </defs>
+
+  <!-- Obsidian Dark-Glass Canvas -->
+  <rect x="1" y="1" width="918" height="218" rx="18" fill="url(#bg)" stroke="#1e293b" stroke-width="1.5"/>
+  <rect x="1" y="1" width="918" height="218" rx="18" fill="url(#dots)"/>
+  <rect x="1" y="1" width="918" height="218" rx="18" fill="url(#glowCyan)"/>
+  <rect x="1" y="1" width="918" height="218" rx="18" fill="url(#glowGreen)"/>
+  <rect x="1" y="1" width="918" height="218" rx="18" fill="url(#glowMagenta)"/>
+
+  <!-- Subtle Right Signal Wave Decoration -->
+  <g fill="none" stroke-opacity="0.22" stroke-linecap="round">
+    <path d="M 735 162 Q 765 130 795 142 T 855 96 T 895 72" stroke="#00d9f5" stroke-width="2"/>
+    <path d="M 735 174 Q 770 152 802 158 T 862 126 T 895 110" stroke="#00f5a0" stroke-width="1.5"/>
+    <path d="M 735 186 Q 775 174 812 172 T 870 154 T 895 146" stroke="#f72585" stroke-width="1.2"/>
+  </g>
+
+  <!-- Geometric Kiwi Slice Emblem -->
+  <g transform="translate(116, 110)">
+    <circle r="66" fill="#00f5a0" fill-opacity="0.08" stroke="#00f5a0" stroke-opacity="0.25" stroke-width="1"/>
+    <circle r="56" fill="url(#rindGrad)"/>
+    <circle r="50" fill="url(#fleshGrad)"/>
+    <!-- Radial Fibrous Rays -->
+    <g stroke="#ecfccb" stroke-opacity="0.55" stroke-width="1.6" stroke-linecap="round">
+      <line x1="0" y1="-13" x2="0" y2="-39"/>
+      <line x1="9.2" y1="-9.2" x2="27.6" y2="-27.6"/>
+      <line x1="13" y1="0" x2="39" y2="0"/>
+      <line x1="9.2" y1="9.2" x2="27.6" y2="27.6"/>
+      <line x1="0" y1="13" x2="0" y2="39"/>
+      <line x1="-9.2" y1="9.2" x2="-27.6" y2="27.6"/>
+      <line x1="-13" y1="0" x2="-39" y2="0"/>
+      <line x1="-9.2" y1="-9.2" x2="-27.6" y2="-27.6"/>
+    </g>
+    <!-- Cream Core -->
+    <ellipse rx="14" ry="12" fill="#f7fee7"/>
+    <!-- Dark Kiwi Seeds -->
+    <g fill="#0f172a">
+      <ellipse cx="0" cy="-21" rx="2.1" ry="3.6"/>
+      <ellipse cx="11.5" cy="-17.5" rx="2.1" ry="3.6" transform="rotate(33 11.5 -17.5)"/>
+      <ellipse cx="19.5" cy="-8" rx="2.1" ry="3.6" transform="rotate(66 19.5 -8)"/>
+      <ellipse cx="20.5" cy="4.5" rx="2.1" ry="3.6" transform="rotate(102 20.5 4.5)"/>
+      <ellipse cx="14" cy="15.5" rx="2.1" ry="3.6" transform="rotate(138 14 15.5)"/>
+      <ellipse cx="3" cy="21" rx="2.1" ry="3.6" transform="rotate(172 3 21)"/>
+      <ellipse cx="-9.5" cy="18.5" rx="2.1" ry="3.6" transform="rotate(-152 -9.5 18.5)"/>
+      <ellipse cx="-18.5" cy="10" rx="2.1" ry="3.6" transform="rotate(-118 -18.5 10)"/>
+      <ellipse cx="-20.5" cy="-2.5" rx="2.1" ry="3.6" transform="rotate(-82 -20.5 -2.5)"/>
+      <ellipse cx="-15" cy="-14.5" rx="2.1" ry="3.6" transform="rotate(-46 -15 -14.5)"/>
+    </g>
+  </g>
+
+  <!-- Brand Typography -->
+  <g transform="translate(212, 86)">
+    <text x="0" y="0" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="56" font-weight="800" letter-spacing="2" fill="url(#titleGrad)">KIWI</text>
+    <rect x="156" y="-36" width="58" height="24" rx="12" fill="#064e3b" fill-opacity="0.9" stroke="#10b981" stroke-opacity="0.55" stroke-width="1"/>
+    <text x="185" y="-20" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700" fill="#34d399" text-anchor="middle">v1.2</text>
+
+    <text x="2" y="34" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="18.5" font-weight="500" fill="#e2e8f0">Zero-Hijack CLI Network Intelligence &amp; Speedtest Engine</text>
+
+    <!-- Feature Pill Row -->
+    <g transform="translate(0, 56)" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5" font-weight="600">
+      <rect x="0" y="0" width="136" height="26" rx="6" fill="#0f172a" stroke="#1e293b"/>
+      <text x="68" y="17" fill="#00d9f5" text-anchor="middle">In-Place Bento HUD</text>
+
+      <rect x="146" y="0" width="122" height="26" rx="6" fill="#0f172a" stroke="#1e293b"/>
+      <text x="207" y="17" fill="#00f5a0" text-anchor="middle">Bufferbloat RPM</text>
+
+      <rect x="278" y="0" width="118" height="26" rx="6" fill="#0f172a" stroke="#1e293b"/>
+      <text x="337" y="17" fill="#a3e635" text-anchor="middle">Kernel TCP FFI</text>
+
+      <rect x="406" y="0" width="142" height="26" rx="6" fill="#0f172a" stroke="#1e293b"/>
+      <text x="477" y="17" fill="#f472b6" text-anchor="middle">HTTP/1.1 · H2 · QUIC</text>
+
+      <rect x="558" y="0" width="108" height="26" rx="6" fill="#0f172a" stroke="#1e293b"/>
+      <text x="612" y="17" fill="#94a3b8" text-anchor="middle">~3.5 MiB Rust</text>
+    </g>
+  </g>
+</svg>

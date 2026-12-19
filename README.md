@@ -1,50 +1,118 @@
-# 🥝 Kiwi: Zero-Hijack CLI Network Intelligence & Speedtest Engine
-
 <p align="center">
-  <b>Ultra-fast, in-place network intelligence, loss-aware bufferbloat responsiveness analytics, kernel TCP introspection, and speedtest engine engineered in Rust.</b>
+  <img src="assets/banner.svg" alt="Kiwi: Zero-Hijack CLI Network Intelligence &amp; Speedtest Engine" width="100%" />
 </p>
 
 <p align="center">
-  <a href="https://github.com/Tribal-Chief-001/Kiwi/releases/latest"><img src="https://img.shields.io/github/v/release/Tribal-Chief-001/Kiwi?color=brightgreen&label=Kiwi%20Release" alt="Latest Release" /></a>
-  <a href="https://github.com/Tribal-Chief-001/Kiwi/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Tribal-Chief-001/Kiwi/ci.yml?branch=main&label=CI" alt="CI Status" /></a>
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/Rust-2024_Edition-orange.svg" alt="Rust 2024" /></a>
-  <img src="https://img.shields.io/badge/Binary_Size-3.5_MiB-success.svg" alt="Binary Size 3.5 MiB" />
-  <img src="https://img.shields.io/badge/TLS-Static_Rustls_Ring-success.svg" alt="Zero System OpenSSL" />
-  <img src="https://img.shields.io/badge/Platforms-Linux_·_macOS_·_Windows-lightgrey.svg" alt="Cross-Platform" />
+  <a href="https://github.com/Tribal-Chief-001/Kiwi/releases/latest"><img src="https://img.shields.io/github/v/release/Tribal-Chief-001/Kiwi?color=00d9f5&label=release&style=flat-square" alt="Latest Release" /></a>
+  <a href="https://github.com/Tribal-Chief-001/Kiwi/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Tribal-Chief-001/Kiwi/ci.yml?branch=main&label=CI%20%28Linux%20%C2%B7%20macOS%20%C2%B7%20Win%29&style=flat-square" alt="CI Status" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-10b981?style=flat-square" alt="MIT License" /></a>
+  <img src="https://img.shields.io/badge/platforms-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-64748b?style=flat-square" alt="Cross-Platform" />
+</p>
+
+<p align="center">
+  <a href="#-install-in-10-seconds"><b>Install</b></a> ·
+  <a href="#-visual-preview">Preview</a> ·
+  <a href="#-why-kiwi">Why Kiwi</a> ·
+  <a href="#-workflows">Workflows</a> ·
+  <a href="#%EF%B8%8F-cli-flag-reference">CLI Reference</a> ·
+  <a href="#-architecture">Architecture</a> ·
+  <a href="#-troubleshooting--faq">FAQ</a>
 </p>
 
 ---
 
-## ⚡ Core Capabilities
+## ⚡ Install in 10 Seconds
 
-Traditional CLI speedtests spawn alternate terminal buffers, depend on heavy browser/Node/Python runtimes or system OpenSSL libraries, or report raw throughput without exposing bufferbloat or socket-level health. **Kiwi** ships as a single **3.5 MiB** native executable with:
+No Rust toolchain, no Node, no Python, no `sudo`/Admin required. One command installs a single native binary and puts `kiwi` in your `PATH`.
 
-- **Zero Terminal Screen Hijacking**: Renders live updates **in-place** directly beneath your prompt using relative ANSI cursor rewinds and DEC Synchronized Output (`\x1b[?2026h` / `\x1b[?2026l`). Never triggers `smcup`/`rmcup`, preserves terminal scrollback, and restores cursor state on panic or `SIGINT`/`SIGTERM`/`SIGHUP`.
-- **Low Memory Footprint (~5–12 MB Peak RSS)**: Streams response payloads into reusable stack buffers (`[u8; 16384]`) and measures real OS kernel Peak RSS via `getrusage(RUSAGE_SELF)` / `GetProcessMemoryInfo`.
-- **Happy Eyeballs v2 (RFC 8305) + 500ms TLS Guard**: Races IPv6 vs. IPv4 with a 250ms connection delay and 500ms IPv6 TLS handshake guard to bypass PMTUD blackholes automatically, plus pre-connect `SO_BINDTODEVICE` / `IP_BOUND_IF` interface binding (`-I`).
-- **Simultaneous Full-Duplex Saturation (`--bidirectional`)**: Saturated concurrent bidirectional traffic across Linux, macOS, and Windows to surface asymmetric bufferbloat and ACK starvation.
-- **Loss-Aware RPM & Empirical Latency CDF Sparkline**: Quantifies loaded Round-trips Per Minute (`RPM = 60,000 / working_rtt_ms`), penalizes probe loss explicitly, and renders a min-to-max latency CDF sparkline (` ▂▃▄▅▆▇█`).
-- **Kernel `tcp_info` FFI Introspection**: Live socket polling via `getsockopt(TCP_INFO)` on Linux and `TCP_CONNECTION_INFO` on macOS, reporting `snd_cwnd`, smoothed/min RTT, and retransmissions alongside edge headers.
-- **Hardened Embedded LAN Daemon (`--server` / `-p`)**: Dual-stack HTTP/1.1 speedtest server supporting `GET /down`, `POST /up` (Content-Length & chunked), and `GET /health` for private LAN / air-gapped benchmarking (~20+ Gbps loopback).
-- **Multi-Target Comparison Audit (`--audit-isp`)**: Benchmarks throughput and idle latency parity against a secondary target (`--audit-host`, defaults to `speed.edgecompute.app`) under matched stream/duration settings.
-- **HTTP/3 QUIC Mode (`--quic`)**: QUIC/UDP transport via `quinn` + `h3` with Happy Eyeballs IPv6->IPv4 fallback and automatic TCP/TLS fallback if a host closes or filters QUIC.
-- **Clean Observability & Vector Exports**: Pipe-safe JSON (`--json` or auto-detected non-TTY stdout), OpenMetrics / Prometheus (`--prometheus`), zero-ANSI plain text (`--plain`), and standalone XML-escaped SVG receipt cards (`--export-svg`).
+### 🐧 Linux & 🍎 macOS (`x86_64` & `arm64`)
+```sh
+curl -fsSL https://raw.githubusercontent.com/Tribal-Chief-001/Kiwi/main/install.sh | sh
+```
+
+### 🪟 Windows 10 / 11 (PowerShell / Windows Terminal)
+```powershell
+irm https://raw.githubusercontent.com/Tribal-Chief-001/Kiwi/main/install.ps1 | iex
+```
+
+### Run it
+```sh
+kiwi
+```
+
+<p align="center">
+  <sub>🔒 SHA256-verified against GitHub Releases (fail-closed) · Zero root/admin required · Zero telemetry · Inspect <a href="install.sh"><code>install.sh</code></a> &amp; <a href="install.ps1"><code>install.ps1</code></a></sub>
+</p>
+
+<details>
+<summary><b>More install options (Windows CMD, Cargo, Build from source, Manual binaries, Upgrade &amp; Uninstall)</b></summary>
+
+<br/>
+
+#### Windows Command Prompt (`cmd.exe`) or `Win + R`
+```cmd
+powershell -NoProfile -Command "irm https://raw.githubusercontent.com/Tribal-Chief-001/Kiwi/main/install.ps1 | iex"
+```
+
+#### Upgrade
+Simply re-run the same one-line install command above — it atomically replaces the existing binary.
+
+#### Manual Pre-Built Binaries + Checksums
+Download directly from [GitHub Releases](https://github.com/Tribal-Chief-001/Kiwi/releases/latest):
+- `kiwi-linux-x86_64.tar.gz` + `.sha256`
+- `kiwi-linux-arm64.tar.gz` + `.sha256`
+- `kiwi-macos-arm64.tar.gz` + `.sha256`
+- `kiwi-macos-x86_64.tar.gz` + `.sha256`
+- `kiwi-windows-x86_64.zip` + `.sha256`
+
+#### Install via Cargo (from source)
+```sh
+cargo install --git https://github.com/Tribal-Chief-001/Kiwi.git --force
+```
+
+#### Build Locally
+```sh
+git clone https://github.com/Tribal-Chief-001/Kiwi.git
+cd Kiwi
+cargo build --release
+cp target/release/kiwi ~/.local/bin/kiwi
+```
+
+#### Uninstall
+- **Linux & macOS**:
+  ```sh
+  curl -fsSL https://raw.githubusercontent.com/Tribal-Chief-001/Kiwi/main/install.sh | sh -s -- --uninstall
+  ```
+- **Windows (PowerShell)**:
+  ```powershell
+  $env:KIWI_UNINSTALL="1"; irm https://raw.githubusercontent.com/Tribal-Chief-001/Kiwi/main/install.ps1 | iex
+  ```
+
+</details>
 
 ---
 
-## 📊 Bento-Box Receipt Preview
+## 📊 Visual Preview
+
+<p align="center">
+  <img src="assets/receipt-preview.svg" alt="Kiwi Obsidian Bento SVG Receipt" width="780" />
+  <br/>
+  <sub>Standalone obsidian dark-glass receipt card exported directly via <code>kiwi --export-svg receipt.svg</code> (anonymized sample data).</sub>
+</p>
+
+<details>
+<summary><b>View live in-place terminal Bento receipt</b></summary>
 
 ```text
 ╭── 🥝 KIWI BENCHMARK RECEIPT  [ v1.2.0 ] ─────────────────────────────────────╮
 │     . · ⡀ ÷ ⣠⣄ ÷ ⡀ · .      NETWORK INTELLIGENCE & IDENTITY                  │
 │   · ÷ * # ⣶ ⣿⣿ ⣶ # * ÷ ·    · · · · · · · · · · · · · · · · · · · · · ·      │
-│  : ÷ # @ ⣿ ⠿  ⠿ ⣿ @ # ÷ :   Client    ·  152.58.56.86 (AS55836)             │
-│ · ÷ % ⣾ ⡿ ⠋ ·· ⠙ ⢿ ⣾ % ÷ ·  Location  ·  Bhopal, IN                         │
-│ : + # ⣿ ⡿ · ⠂⠐ · ⢿ ⣿ # + :  Edge Node ·  NAG Anycast Fleet                   │
-│ · ÷ % ⣾ ⡿ ⠋ ·· ⠙ ⢿ ⣾ % ÷ ·  Transport ·  IPv4 · http/1.1 over TLS 1.3       │
+│  : ÷ # @ ⣿ ⠿  ⠿ ⣿ @ # ÷ :   Client    ·  203.0.113.42 (AS13335)              │
+│ · ÷ % ⣾ ⡿ ⠋ ·· ⠙ ⢿ ⣾ % ÷ ·  Location  ·  Frankfurt, DE                       │
+│ : + # ⣿ ⡿ · ⠂⠐ · ⢿ ⣿ # + :  Edge Node ·  FRA Anycast Fleet                   │
+│ · ÷ % ⣾ ⡿ ⠋ ·· ⠙ ⢿ ⣾ % ÷ ·  Transport ·  IPv4 · http/1.1 over TLS 1.3        │
 │  : ÷ # @ ⣿ ⠿  ⠿ ⣿ @ # ÷ :   Target    ·  speed.cloudflare.com                │
-│   · ⣀ * # ⣶ ⣿⣿ ⣶ # * ⣀ ·    Session   ·  Saturated · Zero Loss             │
+│   · ⣀ * # ⣶ ⣿⣿ ⣶ # * ⣀ ·    Session   ·  Saturated · Zero Loss               │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭── ◈ BANDWIDTH VELOCITY ──────────────────────────────────────────────────────╮
 │   ↓ DOWNLOAD BANDWIDTH                                                       │
@@ -66,92 +134,150 @@ Traditional CLI speedtests spawn alternate terminal buffers, depend on heavy bro
 │      Latency CDF (min..max) : ▂▃▃▄▄▄▄▅▆▆██  Med: 34.8ms · P90: 36.2ms        │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭── ◈ EDGE & HARDWARE TELEMETRY ───────────────────────────────────────────────╮
-│   Server Telemetry   ·  NAG Anycast Edge · cwnd: 51 · 0 Retrans              │
+│   Server Telemetry   ·  FRA Anycast Edge · cwnd: 51 · 0 Retrans              │
 │   Kernel TCP FFI     ·  snd_cwnd: 45 · rtt: 28.1ms (min: 24.2ms) · 0 retrans │
-│   PHY Link Telemetry ·  wlp0s20f3 (Wi-Fi) — Nominal capacity                 │
+│   PHY Link Telemetry ·  eth0 (Ethernet) — Nominal capacity                   │
 │   Resource Profile   ·  Connect: 84.2ms · Peak RSS: 7.4 MB · Duration: 11.8s │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ```
 
----
-
-## 📦 Universal Installation
-
-### 🐧 Linux & 🍎 macOS (Terminal)
-```bash
-curl -fsSL https://raw.githubusercontent.com/Tribal-Chief-001/Kiwi/main/install.sh | bash
-```
-
-### 🪟 Windows (PowerShell / Windows Terminal)
-```powershell
-irm https://raw.githubusercontent.com/Tribal-Chief-001/Kiwi/main/install.ps1 | iex
-```
-
-### 🦀 Cargo (From Source)
-```bash
-cargo install --git https://github.com/Tribal-Chief-001/Kiwi.git --force
-```
-
-### 🔨 Local Build
-```bash
-git clone https://github.com/Tribal-Chief-001/Kiwi.git
-cd Kiwi
-cargo build --release
-sudo cp target/release/kiwi /usr/local/bin/
-```
+</details>
 
 ---
 
-## 🛠️ Complete CLI Flag Reference
+## ⚡ Why Kiwi?
 
-```bash
-# Standard benchmark (~5s download + 5s upload, live in-place HUD)
-kiwi
+| Capability | **Kiwi** | `speedtest-cli` | `fast-cli` | `iperf3` |
+| :--- | :---: | :---: | :---: | :---: |
+| **Runtime & Footprint** | **~3.5 MiB static Rust** (~5–12 MB RSS) | Python runtime | Node / Chromium | C binary (requires server) |
+| **Zero Terminal Hijack** | **In-place DEC Sync HUD** | Line-by-line | Spinner | Text log |
+| **Loaded Bufferbloat** | **Loss-aware RPM + Grade + CDF** | Idle ping only | Loaded only | Manual flags |
+| **Kernel Socket Telemetry** | **`TCP_INFO` / `TCP_CONNECTION_INFO` FFI** | No | No | Partial |
+| **Built-in LAN Server** | **Yes (`--server`, ~20+ Gbps loopback)** | No | No | Yes |
+| **Exports & Automation** | **Auto-JSON pipe, Prometheus, SVG, Plain** | JSON / CSV | JSON | JSON |
 
-# Ultra-fast 2s per phase sanity check / 10s deep diagnostic
-kiwi --fast
-kiwi --deep
+- **Zero Screen Hijacking**: Renders in-place with DEC Synchronized Output (`\x1b[?2026h/l`), preserves terminal scrollback, and restores cursor state on panic or `SIGINT`/`SIGTERM`/`SIGHUP`.
+- **Happy Eyeballs v2 + TLS Guard**: Races IPv6 vs. IPv4 with a 250ms connection delay and 500ms IPv6 TLS handshake guard to bypass PMTUD blackholes automatically.
+- **Full-Duplex Saturation (`--bidirectional`)**: Concurrent download + upload stress reveals asymmetric bufferbloat and ACK starvation.
+- **Loss-Aware RPM & CDF Sparkline**: Computes `RPM = 60,000 / working_rtt_ms`, penalizes probe loss honestly, and renders an empirical min-to-max CDF sparkline.
+- **Kernel TCP FFI Introspection**: Live `getsockopt(TCP_INFO)` (Linux) / `TCP_CONNECTION_INFO` (macOS) polling for `snd_cwnd`, RTT, and retransmissions.
+- **Hardened Embedded Server & Multi-Target Audit**: Dual-stack HTTP/1.1 LAN daemon (`--server`) plus matched `--audit-isp` neutrality comparison.
 
-# Simultaneous full-duplex saturation
-kiwi --bidirectional
+---
 
-# Multi-connection parallel flows for high-BDP / multi-gigabit links
-kiwi --connections 4
+## 🎯 Workflows
 
-# Embedded LAN speedtest server daemon + plain HTTP client test
+### Everyday Speed & Bufferbloat Check
+```sh
+kiwi                  # Standard ~5s download + 5s upload with live Bento HUD
+kiwi --fast           # Quick 2s per phase sanity check
+kiwi --deep           # 10s deep saturation & extended latency audit
+kiwi --bidirectional  # Simultaneous full-duplex upload + download stress
+```
+
+### Private LAN / Air-Gapped Benchmarking
+```sh
+# Machine A (server)
 kiwi --server --port 8080
+
+# Machine B (client over plain HTTP)
 kiwi --host 192.168.1.100 --port 8080 --http
-
-# HTTP/3 QUIC transport mode (automatic Happy Eyeballs TCP fallback if blocked)
-kiwi --quic --host cloudflare-quic.com
-
-# Secondary target comparison audit
-kiwi --audit-isp --audit-host speed.edgecompute.app
-
-# Observability & export modes
-kiwi --json
-kiwi --prometheus
-kiwi --plain
-kiwi --export-svg receipt.svg
-
-# Interface binding & IP family controls
-kiwi -I eth0
-kiwi -4
-kiwi -6
-kiwi --low-bandwidth
 ```
 
-### 🤖 Automatic Pipeline Detection
-When stdout is redirected or piped (`kiwi | jq .` or `kiwi > report.json`), Kiwi switches to headless JSON output automatically with zero ANSI escapes.
+### DevOps, CI/CD & Observability
+```sh
+kiwi | jq .                      # Auto-switches to JSON when piped (zero ANSI)
+kiwi --prometheus                # OpenMetrics / Prometheus text 0.0.4 output
+kiwi --plain                     # Zero-ANSI human-readable output for logs/SSH
+kiwi --export-svg receipt.svg    # Standalone XML-escaped dark-glass SVG card
+```
+
+### Network Engineering & Multi-Gigabit Links
+```sh
+kiwi --connections 4                         # Parallel flows for high-BDP / multi-gig links
+kiwi -I eth0                                 # Bind socket to a specific NIC
+kiwi -4                                      # Force IPv4 (or -6 for IPv6)
+kiwi --audit-isp                             # Compare primary vs secondary target parity
+kiwi --quic --host cloudflare-quic.com       # HTTP/3 QUIC (auto TCP/TLS fallback if blocked)
+```
 
 ---
 
-## 📐 Architecture Overview
+## 🛠️ CLI Flag Reference
+
+| Flag | Default | Description |
+| :--- | :--- | :--- |
+| `--fast` | `false` | Ultra-fast 2s per phase sanity check (`5` idle probes); conflicts with `--deep` |
+| `--deep` | `false` | Deep 10s per phase diagnostic (`30` idle probes); conflicts with `--fast` |
+| `--bidirectional` | `false` | Simultaneous full-duplex saturation (alias: `--simultaneous`) |
+| `--connections <N>` | `1` | Parallel TCP/TLS connections for multi-gigabit saturation (min `1`) |
+| `--streams <N>` | `4` | Concurrent multiplexed streams per connection (min `1`) |
+| `--host <HOST>` | `speed.cloudflare.com` | Custom target hostname |
+| `-p, --port <PORT>` | `443` / `8080` | Target TCP port (`443` for client HTTPS, `8080` for `--server`) |
+| `--http` | `false` | Plain unencrypted HTTP for LAN / `--server` tests (alias: `--insecure`) |
+| `--server` | `false` | Run Kiwi as an embedded dual-stack HTTP/1.1 LAN speedtest server |
+| `--quic` | `false` | HTTP/3 QUIC over UDP mode (automatic Happy Eyeballs TCP fallback if blocked) |
+| `--audit-isp` | `false` | Run secondary target neutrality & throttling comparison audit |
+| `--audit-host <HOST>` | `speed.edgecompute.app` | Secondary comparison host for `--audit-isp` |
+| `-I, --interface <IFACE>` | auto | Bind outbound sockets to a specific interface (e.g. `eth0`, `en0`) |
+| `-4` / `-6` | dual-stack | Force IPv4-only or IPv6-only (mutually exclusive) |
+| `--json` | auto on pipe | Force machine-readable JSON output; conflicts with `--prometheus` |
+| `--prometheus` | `false` | Output metrics in Prometheus exposition format (`0.0.4`); conflicts with `--json` |
+| `--plain` | `false` | Headless zero-ANSI plain-text receipt (no Braille or cursor rewinds) |
+| `--export-svg <PATH>` | none | Export standalone dark-glass Bento SVG receipt card to `<PATH>` |
+| `--low-bandwidth` | `false` | SSH / constrained link mode (throttles HUD to 10 FPS, simpler glyphs) |
+
+> **Automatic Pipeline Detection:** Whenever `stdout` is piped or redirected (`kiwi | jq .` or `kiwi > report.json`), Kiwi automatically emits clean JSON with zero ANSI escapes unless `--plain` or `--prometheus` is specified.
+
+---
+
+## 📐 Architecture
 
 1. **DNS & Socket Dialer (`src/protocol/dns.rs`, `happy_eyeballs.rs`)**: Happy Eyeballs v2 dual-stack race, 500ms IPv6 TLS handshake guard, pre-connect `socket2` device binding, and static `rustls` + `ring` TLS 1.3/1.2 session reuse.
-2. **Protocol Workers (`src/protocol/http1.rs`, `h2.rs`, `h3.rs`, `stream.rs`)**: Adaptive chunk sizing (starts conservatively on lossy/cellular links and scales up smoothly on high-capacity pipes), server-ACK verified upload byte accounting, cooperative `PROBE_PENDING` yielding, and `TrackedStream` `SharedFd` locking for use-after-close-free `getsockopt` introspection.
-3. **Adaptive Engine & Daemon (`src/engine/runner.rs`, `probe.rs`, `server.rs`)**: Unified sequential/bidirectional saturation runner with 500ms sliding-window peak sampling, bounded concurrent teardown (excluded from throughput timing), and buffered HTTP/1.1 daemon.
-4. **Telemetry & Renderers (`src/platform/`, `src/ui/`)**: OS routing/PHY link diagnostics, kernel Peak RSS (`getrusage` / `GetProcessMemoryInfo`), fractional-block Bento HUD, zero-ANSI plain output, Prometheus exposition, and XML-safe SVG cards.
+2. **Protocol Workers (`src/protocol/http1.rs`, `h2.rs`, `h3.rs`, `stream.rs`)**: Adaptive chunk sizing, server-ACK verified upload byte accounting, event-driven H2 `poll_capacity` backpressure, and `TrackedStream` `SharedFd` locking for race-free `getsockopt` introspection.
+3. **Adaptive Engine & Daemon (`src/engine/runner.rs`, `probe.rs`, `server.rs`)**: Unified sequential/bidirectional runner with 500ms sliding-window peak sampling, bounded concurrent teardown (excluded from throughput timing), and hardened dual-stack HTTP/1.1 daemon (256-client cap).
+4. **Telemetry & Renderers (`src/platform/`, `src/ui/`)**: OS routing/PHY link diagnostics, real kernel Peak RSS (`getrusage` / `GetProcessMemoryInfo`), fractional-block Bento HUD, zero-ANSI plain output, Prometheus exposition, and XML-safe SVG cards.
+
+---
+
+## ❓ Troubleshooting & FAQ
+
+<details>
+<summary><b><code>kiwi: command not found</code> right after installing on Linux or macOS</b></summary>
+
+`curl ... | sh` runs in a subshell, so it cannot mutate your already-open terminal's `PATH`. Either run the exact `export PATH=... && kiwi` line printed by the installer, or open a new terminal window (your `~/.zshrc`, `~/.bashrc`, `~/.config/fish/config.fish`, or `~/.profile` was updated automatically). On Apple Silicon Macs with Homebrew, `/opt/homebrew/bin` is used automatically when writable so `kiwi` works immediately.
+
+</details>
+
+<details>
+<summary><b>Boxes or glyphs look garbled on Windows</b></summary>
+
+Use **Windows Terminal** (default on Windows 11) for full TrueColor + Unicode Bento rendering. On legacy Windows 10 `conhost.exe` or `cmd.exe`, pass `kiwi --plain` for clean ASCII output.
+
+</details>
+
+<details>
+<summary><b><code>-I / --interface</code> fails with permission denied on Linux (or unsupported on Windows)</b></summary>
+
+Binding directly to a device via `SO_BINDTODEVICE` on Linux requires `CAP_NET_RAW` (or `sudo`). On macOS, `IP_BOUND_IF`/`IPV6_BOUND_IF` works unprivileged. On Windows, device-level binding via `-I` is not implemented and returns an explicit unsupported error.
+
+</details>
+
+<details>
+<summary><b>Why does <code>--quic</code> fall back to TCP/TLS against <code>speed.cloudflare.com</code>?</b></summary>
+
+`speed.cloudflare.com` currently serves HTTP/1.1 over TLS 1.3 only (no `h3` ALPN). When QUIC negotiation fails or is blocked by a firewall, Kiwi automatically falls back to Happy Eyeballs TCP/TLS so the test completes reliably. Use `--quic --host <h3-enabled-host>` to benchmark HTTP/3 directly.
+
+</details>
+
+<details>
+<summary><b>Can I pin a specific version or customize the install path?</b></summary>
+
+Yes:
+- **Linux / macOS**: `curl -fsSL https://raw.githubusercontent.com/Tribal-Chief-001/Kiwi/main/install.sh | KIWI_VERSION=v1.2.0 KIWI_INSTALL_DIR="$HOME/bin" sh`
+- **Windows (PowerShell)**: `$env:KIWI_VERSION="v1.2.0"; $env:KIWI_INSTALL_DIR="C:\Tools\Kiwi"; irm https://raw.githubusercontent.com/Tribal-Chief-001/Kiwi/main/install.ps1 | iex`
+
+</details>
 
 ---
 
